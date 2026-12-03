@@ -69,6 +69,18 @@
       }
     },
 
+    notifierPreCoucher(evt) {
+      const coucher = Moteur.formaterHeure(evt.coucherPrevuH, evt.coucherPrevuM);
+      return this.envoyer({
+        titre: 'Coucher dans ' + evt.avanceMin + ' min — ' + evt.libelle,
+        corps: 'Prépare-toi doucement : heure du coucher prévue à ' + coucher + '.',
+        tag: 'omni-reveil-precoucher',
+        silencieuse: true,
+        requireInteraction: false,
+        renotify: true
+      });
+    },
+
     notifierCoucher(evt) {
       const lever = Moteur.formaterHeure(evt.leverPrevuH, evt.leverPrevuM);
       const duree = Moteur.formaterDureeMinutes(evt.dureeMin);

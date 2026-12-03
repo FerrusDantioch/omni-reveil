@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Tests unitaires du moteur horaire et de la persistance JSON
+        run: node tools/test-moteur.js
+      - name: Contrôles statiques (CSP, zéro ressource externe, SW réciproque, syntaxe JS)
+        run: node tools/verifier-statique.mjs
+      - name: Sonde HTTP locale sur le serveur statique
+        run: |
+          node -e "
+            const { spawn } = require('node:child_process');
+            const http = require('node:http');
+            const srv = spawn(process.execPath, ['tools/serveur-local.js'], { env: { ...process.env, PORT: '5189' } });
+            srv.stdout.once('data', async () => {
+              try {
+                for (const p of ['/', '/manifest.json', '/sw.js', '/css/styles.css', '/js/son-perso.js', '/js/app.js']) {
+                  const r = await new Promise((res, rej) => http.get('http://127.0.0.1:5189' + p, res).on('error', rej));
+                  r.resume();
+                  if (r.statusCode !== 200) throw new Error(p + ' -> HTTP ' + r.statusCode);
+                }
+              } finally {
+                srv.kill();
+              }
+            });
+          "

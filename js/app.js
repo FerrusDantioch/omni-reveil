@@ -13,9 +13,11 @@
 (function (root) {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
+  const DUREE_MAINTIEN_MS = 2000;
   const Moteur = root.MoteurHoraire;
   const Stock = root.StockageOmni;
+  const SonPerso = root.SonPersoOmni;
   const O = root.OutilsOmni;
   const Audio = root.AudioOmni;
   const Ecran = root.EcranOmni;
@@ -32,6 +34,11 @@
   let sonnerieActive = null;
   let ongletActif = 'alarmes';
   let derniereMinuteAffichee = '';
+  let derniereDatePurge = '';
+  let defiCalculActuel = null;
+  let minuteurMaintien = null;
+  let debutMaintien = 0;
+  let metaSonPerso = null;
 
   /* ---------- Mises à jour Service Worker ---------- */
 
@@ -218,6 +225,51 @@
 
   /* ---------- Déclenchement des alarmes & rappels ---------- */
 
+  function nettoyerMaintien() {
+    if (minuteurMaintien !== null) {
+      clearInterval(minuteurMaintien);
+      minuteurMaintien = null;
+    }
+    debutMaintien = 0;
+    const jauge = O.$('#sonnerie-defi-jauge');
+    if (jauge) jauge.value = 0;
+  }
+
+  function nettoyerDefi() {
+    nettoyerMaintien();
+    defiCalculActuel = null;
+    const appui = O.$('#sonnerie-defi-appui');
+    const calcul = O.$('#sonnerie-defi-calcul');
+    const err = O.$('#sonnerie-calcul-erreur');
+    const champ = O.$('#sonnerie-calcul-input');
+    const btnArret = O.$('#btn-sonnerie-arreter');
+    if (appui) appui.hidden = true;
+    if (calcul) calcul.hidden = true;
+    if (err) {
+      err.hidden = true;
+      err.textContent = '';
+    }
+    if (champ) champ.value = '';
+    if (btnArret) btnArret.hidden = false;
+  }
+
+  function declencherPreCoucher(evt) {
+    O.ecrireTexte(
+      O.$('#bandeau-coucher-titre'),
+      'Coucher dans ' + evt.avanceMin + ' min — ' + evt.libelle
+    );
+    O.ecrireTexte(
+      O.$('#bandeau-coucher-detail'),
+      'Prépare-toi doucement : coucher prévu à ' +
+      Moteur.formaterHeure(evt.coucherPrevuH, evt.coucherPrevuM) +
+      ' (lever à ' + Moteur.formaterHeure(evt.leverPrevuH, evt.leverPrevuM) + ').'
+    );
+    O.$('#bandeau-coucher').hidden = false;
+    Audio.jouerPreRappelCoucher(etat.reglages.volume);
+    Notif.notifierPreCoucher(evt);
+    O.annoncer('Rappel anticipé : coucher dans ' + evt.avanceMin + ' minutes pour ' + evt.libelle);
+  }
+
   function declencherCoucher(evt) {
     O.ecrireTexte(O.$('#bandeau-coucher-titre'), 'Il est ' + Moteur.formaterHeure(evt.heure, evt.minute) + ' — ' + evt.libelle);
     O.ecrireTexte(
@@ -240,6 +292,7 @@
       Stock.sauvegarderSnoozes(etat.snoozes);
     }
 
+    nettoyerDefi();
     sonnerieActive = evt;
     MiseAJour.majBandeau();
 
@@ -252,6 +305,20 @@
     O.ecrireTexte(O.$('#sonnerie-libelle'), evt.libelle);
     O.ecrireTexte(O.$('#btn-sonnerie-snooze'), 'Snooze (+' + (evt.snoozeMin || 5) + ' min)');
 
+    const modeDefi = evt.defi || 'aucun';
+    let focusCible = O.$('#btn-sonnerie-arreter');
+    if (modeDefi === 'appui-long') {
+      O.$('#btn-sonnerie-arreter').hidden = true;
+      O.$('#sonnerie-defi-appui').hidden = false;
+      focusCible = O.$('#btn-sonnerie-maintenir');
+    } else if (modeDefi === 'calcul') {
+      defiCalculActuel = Moteur.genererDefiCalcul();
+      O.$('#btn-sonnerie-arreter').hidden = true;
+      O.$('#sonnerie-defi-calcul').hidden = false;
+      O.ecrireTexte(O.$('#sonnerie-calcul-enonce'), defiCalculActuel.enonce);
+      focusCible = O.$('#sonnerie-calcul-input');
+    }
+
     Ecran.garder('sonnerie');
     Audio.demarrerAlarme({
       sonnerie: evt.sonnerie,
@@ -263,7 +330,7 @@
 
     O.Modales.ouvrir(O.$('#ecran-sonnerie'), document.activeElement, {
       echapAutorise: false,
-      focusInitial: O.$('#btn-sonnerie-arreter')
+      focusInitial: focusCible
     });
 
     Notif.notifierLever(evt);
@@ -274,6 +341,7 @@
 
   function arreterSonnerie() {
     if (!sonnerieActive) return;
+    nettoyerDefi();
     Audio.arreter();
     Ecran.liberer('sonnerie');
     sonnerieActive = null;
@@ -297,10 +365,12 @@
       sonnerie: evt.sonnerie,
       fadeIn: evt.fadeIn,
       vibrer: evt.vibrer,
-      snoozeMin: min
+      snoozeMin: min,
+      defi: evt.defi || 'aucun'
     });
     Stock.sauvegarderSnoozes(etat.snoozes);
 
+    nettoyerDefi();
     Audio.arreter();
     Ecran.liberer('sonnerie');
     sonnerieActive = null;
@@ -314,6 +384,17 @@
 
   function verifierHorloge() {
     const maintenant = new Date();
+    const aujIso = Moteur.cleDateLocale(maintenant);
+    if (derniereDatePurge && derniereDatePurge !== aujIso) {
+      etat.alarmes = Moteur.purgerSautsExpires(etat.alarmes, maintenant);
+      etat.profils = Moteur.purgerSautsExpires(etat.profils, maintenant);
+      Stock.sauvegarderAlarmes(etat.alarmes);
+      Stock.sauvegarderProfils(etat.profils);
+      root.UiAlarmes.rendreListe();
+      root.UiSommeil.rendreListe();
+    }
+    derniereDatePurge = aujIso;
+
     actualiserTableauDeBord(maintenant);
     if (root.UiChevet.estOuvert()) root.UiChevet.actualiserHeure();
 
@@ -328,8 +409,10 @@
     if (det.couchers.length > 0 || det.levers.length > 0) {
       const nowTs = maintenant.getTime();
       for (let i = 0; i < det.couchers.length; i++) {
-        etat.declenches[det.couchers[i].cleOccurrence] = nowTs;
-        declencherCoucher(det.couchers[i]);
+        const evtCoucher = det.couchers[i];
+        etat.declenches[evtCoucher.cleOccurrence] = nowTs;
+        if (evtCoucher.type === 'precoucher') declencherPreCoucher(evtCoucher);
+        else declencherCoucher(evtCoucher);
       }
       if (det.levers.length > 0) {
         for (let i = 0; i < det.levers.length; i++) {
@@ -369,12 +452,42 @@
     return Boolean(el && el.getAttribute('aria-checked') === 'true');
   }
 
+  function actualiserEtatSonPerso() {
+    const etatEl = O.$('#son-perso-etat');
+    const btnImporter = O.$('#btn-son-perso-importer');
+    const btnTester = O.$('#btn-son-perso-tester');
+    const btnSuppr = O.$('#btn-son-perso-supprimer');
+    if (!etatEl) return;
+
+    if (!SonPerso || !SonPerso.disponible()) {
+      O.ecrireTexte(etatEl, 'IndexedDB indisponible sur ce navigateur.');
+      if (btnImporter) btnImporter.disabled = true;
+      if (btnTester) btnTester.disabled = true;
+      if (btnSuppr) btnSuppr.disabled = true;
+      return;
+    }
+
+    if (metaSonPerso) {
+      O.ecrireTexte(
+        etatEl,
+        'Enregistrée : ' + metaSonPerso.nom + ' (' + SonPerso.formaterTaille(metaSonPerso.taille) + ').'
+      );
+      if (btnTester) btnTester.disabled = false;
+      if (btnSuppr) btnSuppr.disabled = false;
+    } else {
+      O.ecrireTexte(etatEl, 'Aucune sonnerie personnelle enregistrée.');
+      if (btnTester) btnTester.disabled = true;
+      if (btnSuppr) btnSuppr.disabled = true;
+    }
+  }
+
   function remplirFormulaireReglages() {
     const r = etat.reglages;
     O.$('#reg-volume').value = String(r.volume);
     O.ecrireTexte(O.$('#reg-volume-val'), r.volume + ' %');
     O.$('#reg-sonnerie').value = r.sonnerieDefaut;
     O.$('#reg-snooze').value = String(r.snoozeDefaut);
+    O.$('#reg-defi').value = r.defiDefaut || 'aucun';
     poserSwitch(O.$('#reg-fadein'), r.fadeInDefaut);
     poserSwitch(O.$('#reg-vibrer'), r.vibrerDefaut);
     O.$('#reg-vibrer').disabled = !Audio.vibrationsPossibles();
@@ -387,6 +500,7 @@
     O.$('#reg-chevet-wakelock').disabled = !Ecran.disponible();
     O.$('#reg-wakelock-info').hidden = Ecran.disponible();
     poserSwitch(O.$('#reg-chevet-secondes'), r.afficherSecondesChevet);
+    actualiserEtatSonPerso();
   }
 
   function majReglages(partiel) {
@@ -408,6 +522,10 @@
 
     O.$('#reg-snooze').addEventListener('change', (e) => {
       majReglages({ snoozeDefaut: parseInt(e.target.value, 10) || 5 });
+    });
+
+    O.$('#reg-defi').addEventListener('change', (e) => {
+      majReglages({ defiDefaut: e.target.value });
     });
 
     O.$('#reg-fadein').addEventListener('click', () => {
@@ -461,7 +579,66 @@
         fadeIn: false,
         vibrer: etat.reglages.vibrerDefaut,
         snoozeMin: etat.reglages.snoozeDefaut,
+        defi: etat.reglages.defiDefaut || 'aucun',
         ponctuelle: false
+      });
+    });
+
+    const inputSonPerso = O.$('#input-son-perso');
+    O.$('#btn-son-perso-importer').addEventListener('click', () => {
+      O.$('#son-perso-msg').hidden = true;
+      O.$('#son-perso-err').hidden = true;
+      inputSonPerso.click();
+    });
+
+    inputSonPerso.addEventListener('change', async () => {
+      const fichier = inputSonPerso.files && inputSonPerso.files[0];
+      const msg = O.$('#son-perso-msg');
+      const err = O.$('#son-perso-err');
+      msg.hidden = true;
+      err.hidden = true;
+      if (!fichier || !SonPerso) return;
+      try {
+        let dernierBuffer = null;
+        const meta = await SonPerso.enregistrer(fichier, async (octets) => {
+          dernierBuffer = await Audio.validerBufferAudio(octets);
+        });
+        Audio.definirBufferPerso(dernierBuffer);
+        metaSonPerso = meta;
+        actualiserEtatSonPerso();
+        msg.textContent = 'Sonnerie enregistrée localement : ' + meta.nom + '.';
+        msg.hidden = false;
+        O.annoncer(msg.textContent);
+      } catch (e) {
+        err.textContent = (e && e.message) ? e.message : 'Impossible d’importer ce fichier audio.';
+        err.hidden = false;
+      } finally {
+        inputSonPerso.value = '';
+      }
+    });
+
+    O.$('#btn-son-perso-tester').addEventListener('click', () => {
+      Audio.testerSonnerie('perso', etat.reglages.volume);
+    });
+
+    O.$('#btn-son-perso-supprimer').addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      O.armerBouton(btn, 'Confirmer ?', async () => {
+        const msg = O.$('#son-perso-msg');
+        const err = O.$('#son-perso-err');
+        msg.hidden = true;
+        err.hidden = true;
+        try {
+          if (SonPerso) await SonPerso.supprimer();
+          Audio.viderBufferPerso();
+          metaSonPerso = null;
+          actualiserEtatSonPerso();
+          msg.textContent = 'Sonnerie personnelle supprimée.';
+          msg.hidden = false;
+        } catch (ex) {
+          err.textContent = 'Impossible de supprimer la sonnerie.';
+          err.hidden = false;
+        }
       });
     });
 
@@ -602,6 +779,29 @@
         actualiserTableauDeBord(new Date());
         O.annoncer('Alarme supprimée.');
       },
+      surSauter: (id, dateIso) => {
+        etat.alarmes = etat.alarmes.map((a) => (a.id === id ? Object.assign({}, a, { sauterDate: dateIso }) : a));
+        Stock.sauvegarderAlarmes(etat.alarmes);
+        root.UiAlarmes.rendreListe();
+        actualiserTableauDeBord(new Date());
+        O.annoncer('Prochaine sonnerie passée pour le ' + Moteur.formaterDateCourteFr(dateIso) + '.');
+      },
+      surAnnulerSaut: (id) => {
+        etat.alarmes = etat.alarmes.map((a) => (a.id === id ? Object.assign({}, a, { sauterDate: null }) : a));
+        Stock.sauvegarderAlarmes(etat.alarmes);
+        root.UiAlarmes.rendreListe();
+        actualiserTableauDeBord(new Date());
+        O.annoncer('Saut annulé.');
+      },
+      surSieste: (minutes) => {
+        const sieste = Stock.nettoyerAlarme(Moteur.creerAlarmeSieste(minutes, new Date(), etat.reglages));
+        if (!sieste) return;
+        etat.alarmes.push(sieste);
+        Stock.sauvegarderAlarmes(etat.alarmes);
+        root.UiAlarmes.rendreListe();
+        actualiserTableauDeBord(new Date());
+        O.annoncer('Sieste programmée à ' + Moteur.formaterHeure(sieste.heure, sieste.minute) + '.');
+      },
       surTesterSon: (sonnerie) => {
         Audio.testerSonnerie(sonnerie, etat.reglages.volume);
       }
@@ -651,6 +851,20 @@
         actualiserTableauDeBord(new Date());
         O.annoncer('Profil de sommeil supprimé.');
       },
+      surSauter: (id, dateIso) => {
+        etat.profils = etat.profils.map((p) => (p.id === id ? Object.assign({}, p, { sauterDate: dateIso }) : p));
+        Stock.sauvegarderProfils(etat.profils);
+        root.UiSommeil.rendreListe();
+        actualiserTableauDeBord(new Date());
+        O.annoncer('Nuit du ' + Moteur.formaterDateCourteFr(dateIso) + ' passée pour ce profil.');
+      },
+      surAnnulerSaut: (id) => {
+        etat.profils = etat.profils.map((p) => (p.id === id ? Object.assign({}, p, { sauterDate: null }) : p));
+        Stock.sauvegarderProfils(etat.profils);
+        root.UiSommeil.rendreListe();
+        actualiserTableauDeBord(new Date());
+        O.annoncer('Saut du profil annulé.');
+      },
       surTesterSon: (sonnerie) => {
         Audio.testerSonnerie(sonnerie, etat.reglages.volume);
       }
@@ -675,9 +889,56 @@
       O.$('#bandeau-coucher').hidden = true;
     });
 
-    // Écran de sonnerie
+    // Écran de sonnerie et défis anti-rendormissement
     O.$('#btn-sonnerie-arreter').addEventListener('click', arreterSonnerie);
     O.$('#btn-sonnerie-snooze').addEventListener('click', reporterSonnerieSnooze);
+
+    const btnMaintenir = O.$('#btn-sonnerie-maintenir');
+    function demarrerMaintien() {
+      if (minuteurMaintien !== null || !sonnerieActive) return;
+      debutMaintien = Date.now();
+      const jauge = O.$('#sonnerie-defi-jauge');
+      minuteurMaintien = setInterval(() => {
+        const ecoule = Date.now() - debutMaintien;
+        const pct = Math.min(100, Math.round((ecoule / DUREE_MAINTIEN_MS) * 100));
+        if (jauge) jauge.value = pct;
+        if (pct >= 100) {
+          nettoyerMaintien();
+          arreterSonnerie();
+        }
+      }, 50);
+    }
+    btnMaintenir.addEventListener('pointerdown', demarrerMaintien);
+    ['pointerup', 'pointercancel', 'pointerleave', 'blur'].forEach((evtNom) => {
+      btnMaintenir.addEventListener(evtNom, nettoyerMaintien);
+    });
+    btnMaintenir.addEventListener('keydown', (e) => {
+      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        demarrerMaintien();
+      }
+    });
+    btnMaintenir.addEventListener('keyup', (e) => {
+      if (e.key === ' ' || e.key === 'Enter') nettoyerMaintien();
+    });
+
+    O.$('#sonnerie-defi-calcul').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!defiCalculActuel) {
+        arreterSonnerie();
+        return;
+      }
+      const champ = O.$('#sonnerie-calcul-input');
+      const err = O.$('#sonnerie-calcul-erreur');
+      const val = parseInt((champ.value || '').trim(), 10);
+      if (val === defiCalculActuel.reponse) {
+        arreterSonnerie();
+      } else {
+        err.textContent = 'Réponse incorrecte, réessaie.';
+        err.hidden = false;
+        champ.select();
+      }
+    });
     O.$('#btn-sonnerie-debloquer').addEventListener('click', () => {
       if (!sonnerieActive) return;
       Audio.debloquerEtReprendre({
@@ -729,6 +990,12 @@
     else if (location.hash === '#chevet') root.UiChevet.ouvrir(O.$('#btn-ouvrir-chevet'));
 
     Audio.surEtat(actualiserStatutsSysteme);
+    Audio.chargerBufferPerso().then((info) => {
+      if (info) {
+        metaSonPerso = info;
+        actualiserEtatSonPerso();
+      }
+    });
     actualiserStatutsSysteme();
     verifierHorloge();
 

@@ -28,15 +28,26 @@
     Object.freeze({ id: 7, court: 'Dim', nom: 'Dimanche' })
   ]);
 
-  const SONNERIES = Object.freeze(['aube', 'carillon', 'impulsion', 'cristal']);
+  const SONNERIES = Object.freeze(['aube', 'carillon', 'impulsion', 'cristal', 'perso']);
 
   const SONNERIES_INFOS = Object.freeze({
-    aube:      { id: 'aube',      nom: 'Aube lavande',     description: 'Accord chaleureux montant par paliers' },
-    carillon:  { id: 'carillon',  nom: 'Carillon doux',    description: 'Notes cristallines espacées' },
-    impulsion: { id: 'impulsion', nom: 'Impulsion nette',  description: 'Bips rythmés très perceptibles' },
-    cristal:   { id: 'cristal',   nom: 'Éveil astral',     description: 'Arpège harmonique progressif' }
+    aube:      { id: 'aube',      nom: 'Aube lavande',                description: 'Accord chaleureux montant par paliers' },
+    carillon:  { id: 'carillon',  nom: 'Carillon doux',               description: 'Notes cristallines espacées' },
+    impulsion: { id: 'impulsion', nom: 'Impulsion nette',             description: 'Bips rythmés très perceptibles' },
+    cristal:   { id: 'cristal',   nom: 'Éveil astral',                description: 'Arpège harmonique progressif' },
+    perso:     { id: 'perso',     nom: 'Sonnerie personnelle (local)', description: 'Fichier audio local (repli Aube)' }
   });
 
+  const DEFIS = Object.freeze(['aucun', 'appui-long', 'calcul']);
+
+  const DEFIS_INFOS = Object.freeze({
+    aucun:        { id: 'aucun',      nom: 'Aucun (arrêt direct)' },
+    'appui-long': { id: 'appui-long', nom: 'Maintenir 2 s' },
+    calcul:       { id: 'calcul',     nom: 'Petit calcul mental' }
+  });
+
+  const PRE_RAPPELS_COUCHER = Object.freeze([0, 15, 30, 45]);
+  const DUREES_SIESTE_PRESETS = Object.freeze([20, 45, 90]);
   const DUREES_SOMMEIL_PRESETS = Object.freeze([420, 450, 480, 510, 540]);
   const FENETRE_RATTRAPAGE_MS = 90 * 1000;
   const DUREE_CONSERVATION_DECLENCHES_MS = 24 * 60 * 60 * 1000;
@@ -116,6 +127,15 @@
       '-' + deuxChiffres(date.getMonth() + 1) +
       '-' + deuxChiffres(date.getDate())
     );
+  }
+
+  function estDateIsoCourte(val) {
+    return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val);
+  }
+
+  function formaterDateCourteFr(cleIso) {
+    if (!estDateIsoCourte(cleIso)) return '';
+    return cleIso.slice(8, 10) + '/' + cleIso.slice(5, 7);
   }
 
   function construireDateLocale(refDate, deltaJours, heure, minute) {
@@ -230,11 +250,12 @@
 
   /* ---------- Calculs de prochaines occurrences ---------- */
 
-  function calculerProchaineAlarmeClassique(alarme, maintenant) {
+  function calculerProchaineAlarmeClassique(alarme, maintenant, options) {
     if (!alarme || !alarme.active) return null;
     const now = maintenant instanceof Date ? maintenant : new Date(maintenant);
     const nowTs = now.getTime();
     const jours = normaliserJours(alarme.jours);
+    const ignorerSaut = Boolean(options && options.ignorerSaut);
 
     if (jours.length === 0) {
       for (let delta = 0; delta <= 1; delta++) {
@@ -256,29 +277,30 @@
       return null;
     }
 
-    for (let delta = 0; delta <= 7; delta++) {
+    for (let delta = 0; delta <= 14; delta++) {
       const date = construireDateLocale(now, delta, alarme.heure, alarme.minute);
       if (date.getTime() <= nowTs) continue;
-      if (jours.includes(jourIsoDepuisDate(date))) {
-        return {
-          ts: date.getTime(),
-          date: date,
-          type: 'lever',
-          source: 'alarme',
-          sourceId: alarme.id,
-          libelle: alarme.libelle || 'Alarme',
-          heure: alarme.heure,
-          minute: alarme.minute,
-          ponctuelle: false
-        };
-      }
+      if (!jours.includes(jourIsoDepuisDate(date))) continue;
+      if (!ignorerSaut && alarme.sauterDate && alarme.sauterDate === cleDateLocale(date)) continue;
+      return {
+        ts: date.getTime(),
+        date: date,
+        type: 'lever',
+        source: 'alarme',
+        sourceId: alarme.id,
+        libelle: alarme.libelle || 'Alarme',
+        heure: alarme.heure,
+        minute: alarme.minute,
+        ponctuelle: false
+      };
     }
     return null;
   }
 
-  function calculerProchainsEvenementsSommeil(profils, maintenant) {
+  function calculerProchainsEvenementsSommeil(profils, maintenant, options) {
     const now = maintenant instanceof Date ? maintenant : new Date(maintenant);
     const nowTs = now.getTime();
+    const ignorerSaut = Boolean(options && options.ignorerSaut);
     let prochainCoucher = null;
     let prochainLever = null;
 
@@ -286,12 +308,14 @@
       return { prochainCoucher: null, prochainLever: null };
     }
 
-    for (let delta = 0; delta <= 8; delta++) {
+    for (let delta = 0; delta <= 15; delta++) {
       const jourRef = construireDateLocale(now, delta, 12, 0);
+      const cleJourRef = cleDateLocale(jourRef);
       const jourIso = jourIsoDepuisDate(jourRef);
       const res = resoudreProfilPourJour(profils, jourIso);
       const p = res.gagnant;
       if (!p) continue;
+      if (!ignorerSaut && p.sauterDate && p.sauterDate === cleJourRef) continue;
 
       if (p.rappelCoucher) {
         const deltaCoucher = coucherEstLaVeille(p) ? delta - 1 : delta;
@@ -309,6 +333,7 @@
             minute: p.coucherM,
             leverPrevuH: p.leverH,
             leverPrevuM: p.leverM,
+            preRappelMin: p.preRappelMin || 0,
             jourLeverIso: jourIso
           };
         }
@@ -335,6 +360,79 @@
     }
 
     return { prochainCoucher, prochainLever };
+  }
+
+  function calculerProchaineDateLeverProfil(profils, profilId, maintenant) {
+    const now = maintenant instanceof Date ? maintenant : new Date(maintenant);
+    const nowTs = now.getTime();
+    if (!Array.isArray(profils) || !profilId) return null;
+
+    for (let delta = 0; delta <= 15; delta++) {
+      const jourRef = construireDateLocale(now, delta, 12, 0);
+      const jourIso = jourIsoDepuisDate(jourRef);
+      const res = resoudreProfilPourJour(profils, jourIso);
+      const p = res.gagnant;
+      if (!p || p.id !== profilId) continue;
+
+      if (p.alarmeLever) {
+        const dateLever = construireDateLocale(now, delta, p.leverH, p.leverM);
+        if (dateLever.getTime() > nowTs) return cleDateLocale(jourRef);
+      } else if (p.rappelCoucher) {
+        const deltaCoucher = coucherEstLaVeille(p) ? delta - 1 : delta;
+        const dateCoucher = construireDateLocale(now, deltaCoucher, p.coucherH, p.coucherM);
+        if (dateCoucher.getTime() > nowTs) return cleDateLocale(jourRef);
+      }
+    }
+    return null;
+  }
+
+  function purgerSautsExpires(liste, maintenant) {
+    if (!Array.isArray(liste)) return [];
+    const now = maintenant instanceof Date ? maintenant : new Date(maintenant);
+    const auj = cleDateLocale(now);
+    return liste.map((item) => {
+      if (!item || !item.sauterDate) return item;
+      if (!estDateIsoCourte(item.sauterDate) || item.sauterDate < auj) {
+        return Object.assign({}, item, { sauterDate: null });
+      }
+      return item;
+    });
+  }
+
+  function creerAlarmeSieste(minutes, maintenant, reglages) {
+    const nowTs = maintenant instanceof Date ? maintenant.getTime() : Number(maintenant) || Date.now();
+    const m = Math.max(1, Math.min(480, Math.round(Number(minutes) || 20)));
+    const cibleTs = Math.ceil((nowTs + m * 60000) / 60000) * 60000;
+    const cible = new Date(cibleTs);
+    return {
+      libelle: 'Sieste (' + formaterDureeMinutes(m) + ')',
+      heure: cible.getHours(),
+      minute: cible.getMinutes(),
+      jours: [],
+      active: true,
+      sonnerie: (reglages && reglages.sonnerieDefaut) || 'aube',
+      fadeIn: true,
+      vibrer: reglages ? reglages.vibrerDefaut !== false : true,
+      snoozeMin: (reglages && reglages.snoozeDefaut) || 5,
+      defi: 'aucun',
+      sauterDate: null
+    };
+  }
+
+  function genererDefiCalcul(rng) {
+    const alea = typeof rng === 'function' ? rng : Math.random;
+    let a = 11 + Math.floor(alea() * 29);
+    let b = 6 + Math.floor(alea() * 14);
+    const addition = alea() < 0.5;
+    if (addition) {
+      return { enonce: a + ' + ' + b + ' = ?', reponse: a + b };
+    }
+    if (a <= b) {
+      const tmp = a;
+      a = b + 3;
+      b = tmp;
+    }
+    return { enonce: a + ' − ' + b + ' = ?', reponse: a - b };
   }
 
   function calculerProchaineSonnerie(alarmes, profils, snoozes, maintenant) {
@@ -420,6 +518,7 @@
         fadeIn: sn.fadeIn !== false,
         vibrer: sn.vibrer !== false,
         snoozeMin: sn.snoozeMin || 5,
+        defi: sn.defi || 'aucun',
         ponctuelle: false
       });
     }
@@ -434,6 +533,7 @@
         const tsEvt = dateEvt.getTime();
         if (!estDansFenetre(tsEvt, nowTs, fenetreMs)) continue;
         if (jours.length > 0 && !jours.includes(jourIsoDepuisDate(dateEvt))) continue;
+        if (a.sauterDate && a.sauterDate === cleDateLocale(dateEvt)) continue;
         const cle = 'alarme:' + a.id + ':' + cleDateLocale(dateEvt) + ':' + formaterHeure(a.heure, a.minute);
         if (declenches[cle] || vues.has(cle)) continue;
         vues.add(cle);
@@ -450,18 +550,21 @@
           fadeIn: a.fadeIn !== false,
           vibrer: a.vibrer !== false,
           snoozeMin: a.snoozeMin || 5,
+          defi: a.defi || 'aucun',
           ponctuelle: jours.length === 0
         });
       }
     }
 
-    // 3. Profils de sommeil (lever & coucher selon le profil gagnant du jour de réveil)
+    // 3. Profils de sommeil (lever, coucher & pré-rappel selon le profil gagnant du jour de réveil)
     for (let delta = -1; delta <= 2; delta++) {
       const jourRef = construireDateLocale(now, delta, 12, 0);
+      const cleJourRef = cleDateLocale(jourRef);
       const jourIso = jourIsoDepuisDate(jourRef);
       const res = resoudreProfilPourJour(profils, jourIso);
       const p = res.gagnant;
       if (!p) continue;
+      if (p.sauterDate && p.sauterDate === cleJourRef) continue;
 
       if (p.alarmeLever) {
         const dateLever = construireDateLocale(now, delta, p.leverH, p.leverM);
@@ -483,6 +586,7 @@
               fadeIn: p.fadeIn !== false,
               vibrer: p.vibrer !== false,
               snoozeMin: p.snoozeMin || 5,
+              defi: p.defi || 'aucun',
               ponctuelle: false
             });
           }
@@ -493,6 +597,35 @@
         const deltaCoucher = coucherEstLaVeille(p) ? delta - 1 : delta;
         const dateCoucher = construireDateLocale(now, deltaCoucher, p.coucherH, p.coucherM);
         const tsCoucher = dateCoucher.getTime();
+        const dureeEff = calculerDureeEffective(p);
+
+        if (p.preRappelMin > 0) {
+          const datePre = new Date(tsCoucher - p.preRappelMin * 60000);
+          const tsPre = datePre.getTime();
+          if (estDansFenetre(tsPre, nowTs, fenetreMs)) {
+            const clePre = 'sommeil-precoucher:' + p.id + ':' + cleDateLocale(datePre) + ':' + formaterHeure(datePre.getHours(), datePre.getMinutes());
+            if (!declenches[clePre] && !vues.has(clePre)) {
+              vues.add(clePre);
+              couchers.push({
+                cleOccurrence: clePre,
+                tsCible: tsPre,
+                type: 'precoucher',
+                source: 'sommeil',
+                sourceId: p.id,
+                libelle: p.nom || 'Coucher',
+                heure: datePre.getHours(),
+                minute: datePre.getMinutes(),
+                avanceMin: p.preRappelMin,
+                coucherPrevuH: p.coucherH,
+                coucherPrevuM: p.coucherM,
+                leverPrevuH: p.leverH,
+                leverPrevuM: p.leverM,
+                dureeMin: dureeEff
+              });
+            }
+          }
+        }
+
         if (estDansFenetre(tsCoucher, nowTs, fenetreMs)) {
           const cle = 'sommeil-coucher:' + p.id + ':' + cleDateLocale(dateCoucher) + ':' + formaterHeure(p.coucherH, p.coucherM);
           if (!declenches[cle] && !vues.has(cle)) {
@@ -508,7 +641,7 @@
               minute: p.coucherM,
               leverPrevuH: p.leverH,
               leverPrevuM: p.leverM,
-              dureeMin: calculerDureeEffective(p)
+              dureeMin: dureeEff
             });
           }
         }
@@ -538,6 +671,10 @@
     JOURS: JOURS,
     SONNERIES: SONNERIES,
     SONNERIES_INFOS: SONNERIES_INFOS,
+    DEFIS: DEFIS,
+    DEFIS_INFOS: DEFIS_INFOS,
+    PRE_RAPPELS_COUCHER: PRE_RAPPELS_COUCHER,
+    DUREES_SIESTE_PRESETS: DUREES_SIESTE_PRESETS,
     DUREES_SOMMEIL_PRESETS: DUREES_SOMMEIL_PRESETS,
     FENETRE_RATTRAPAGE_MS: FENETRE_RATTRAPAGE_MS,
     deuxChiffres: deuxChiffres,
@@ -551,6 +688,8 @@
     normaliserJours: normaliserJours,
     formaterResumeJours: formaterResumeJours,
     cleDateLocale: cleDateLocale,
+    estDateIsoCourte: estDateIsoCourte,
+    formaterDateCourteFr: formaterDateCourteFr,
     construireDateLocale: construireDateLocale,
     calculerHeureLever: calculerHeureLever,
     calculerDureeDepuisCoucherLever: calculerDureeDepuisCoucherLever,
@@ -560,6 +699,10 @@
     resoudreSemaineSommeil: resoudreSemaineSommeil,
     calculerProchaineAlarmeClassique: calculerProchaineAlarmeClassique,
     calculerProchainsEvenementsSommeil: calculerProchainsEvenementsSommeil,
+    calculerProchaineDateLeverProfil: calculerProchaineDateLeverProfil,
+    purgerSautsExpires: purgerSautsExpires,
+    creerAlarmeSieste: creerAlarmeSieste,
+    genererDefiCalcul: genererDefiCalcul,
     calculerProchaineSonnerie: calculerProchaineSonnerie,
     detecterDeclenchements: detecterDeclenchements,
     purgerDeclenches: purgerDeclenches

@@ -22,6 +22,8 @@
     surEnregistrer: () => {},
     surBasculerActif: () => {},
     surBasculerPrioritaire: () => {},
+    surSauter: () => {},
+    surAnnulerSaut: () => {},
     surSupprimer: () => {},
     surTesterSon: () => {}
   };
@@ -47,21 +49,29 @@
     const semaine = Moteur.resoudreSemaineSommeil(profils);
     grille.textContent = '';
     const conflits = [];
+    const maintenant = new Date();
+    const datesParJour = {};
+    for (let d = 0; d < 7; d++) {
+      const ref = Moteur.construireDateLocale(maintenant, d, 12, 0);
+      datesParJour[Moteur.jourIsoDepuisDate(ref)] = Moteur.cleDateLocale(ref);
+    }
 
     for (let i = 0; i < semaine.length; i++) {
       const item = semaine[i];
       const g = item.gagnant;
+      const estSaute = Boolean(g && g.sauterDate && g.sauterDate === datesParJour[item.jourIso]);
       const cell = O.creerEl('div', {
         className: 'frise-jour',
         dataset: {
           actif: g ? 'true' : 'false',
-          chevauche: item.chevauchement ? 'true' : 'false'
+          chevauche: item.chevauchement ? 'true' : 'false',
+          saute: estSaute ? 'true' : 'false'
         }
       }, [
         O.creerEl('span', { className: 'frise-jour-nom', textContent: item.jour.court }),
         O.creerEl('span', {
           className: 'frise-jour-heure',
-          textContent: g ? Moteur.formaterHeure(g.leverH, g.leverM) : '—'
+          textContent: g ? (estSaute ? 'Passé' : Moteur.formaterHeure(g.leverH, g.leverM)) : '—'
         }),
         O.creerEl('span', {
           className: 'frise-jour-profil',
@@ -98,12 +108,19 @@
 
     ul.textContent = '';
     vide.hidden = profils.length > 0;
+    const maintenant = new Date();
+    const aujIso = Moteur.cleDateLocale(maintenant);
 
     for (let i = 0; i < profils.length; i++) {
       const p = profils[i];
       const dureeEff = Moteur.calculerDureeEffective(p);
       const passeMinuit = Moteur.coucherEstLaVeille(p);
       const infoSon = Moteur.SONNERIES_INFOS[p.sonnerie] || Moteur.SONNERIES_INFOS.aube;
+      const infoDefi = (p.defi && p.defi !== 'aucun') ? Moteur.DEFIS_INFOS[p.defi] : null;
+      const sautActif = Boolean(p.actif && p.sauterDate && p.sauterDate >= aujIso);
+      const prochaineDate = (!sautActif && p.actif)
+        ? Moteur.calculerProchaineDateLeverProfil(profils, p.id, maintenant)
+        : null;
 
       const switchActif = O.creerEl('button', {
         type: 'button',
@@ -148,10 +165,30 @@
 
       const badges = O.creerEl('ul', { className: 'badges-liste' }, [
         p.prioritaire ? O.creerEl('li', { className: 'badge badge-or', textContent: 'Prioritaire' }) : null,
+        sautActif ? O.creerEl('li', { className: 'badge badge-bleu', textContent: 'Nuit du ' + Moteur.formaterDateCourteFr(p.sauterDate) + ' passée' }) : null,
         p.rappelCoucher ? O.creerEl('li', { className: 'badge badge-bleu', textContent: 'Rappel coucher' }) : null,
+        (p.rappelCoucher && p.preRappelMin > 0) ? O.creerEl('li', { className: 'badge badge-bleu', textContent: 'Pré-rappel −' + p.preRappelMin + ' min' }) : null,
         p.alarmeLever ? O.creerEl('li', { className: 'badge badge-or', textContent: 'Alarme lever (' + infoSon.nom + ')' }) : null,
+        infoDefi ? O.creerEl('li', { className: 'badge badge-or', textContent: infoDefi.nom }) : null,
         p.leverManuel ? O.creerEl('li', { className: 'badge', textContent: 'Lever ajusté' }) : null
       ]);
+
+      let btnSaut = null;
+      if (sautActif) {
+        btnSaut = O.creerEl('button', {
+          type: 'button',
+          className: 'bouton bouton-petit',
+          textContent: 'Annuler le saut'
+        });
+        btnSaut.addEventListener('click', () => callbacks.surAnnulerSaut(p.id));
+      } else if (prochaineDate) {
+        btnSaut = O.creerEl('button', {
+          type: 'button',
+          className: 'bouton bouton-petit',
+          textContent: 'Passer le prochain'
+        });
+        btnSaut.addEventListener('click', () => callbacks.surSauter(p.id, prochaineDate));
+      }
 
       const btnPriorite = O.creerEl('button', {
         type: 'button',
@@ -179,7 +216,7 @@
       });
 
       const pied = O.creerEl('div', { className: 'carte-pied' }, [
-        btnPriorite,
+        O.creerEl('div', { className: 'rangee-actions' }, [btnPriorite, btnSaut]),
         O.creerEl('div', { className: 'rangee-actions' }, [btnModifier, btnSupprimer])
       ]);
 
@@ -294,11 +331,14 @@
     rendreBoutonsJours();
 
     poserSwitch(O.$('#sommeil-rappel-coucher'), existant ? existant.rappelCoucher : true);
+    O.$('#sommeil-prerappel-select').value = String(existant ? (existant.preRappelMin || 0) : 0);
+    O.$('#sommeil-prerappel-select').disabled = !(existant ? existant.rappelCoucher : true);
     poserSwitch(O.$('#sommeil-alarme-lever'), existant ? existant.alarmeLever : true);
     poserSwitch(O.$('#sommeil-prioritaire'), existant ? existant.prioritaire : false);
 
     O.$('#sommeil-sonnerie-select').value = existant ? existant.sonnerie : (reglages.sonnerieDefaut || 'aube');
     O.$('#sommeil-snooze-select').value = String(existant ? existant.snoozeMin : (reglages.snoozeDefaut || 5));
+    O.$('#sommeil-defi-select').value = existant ? (existant.defi || 'aucun') : (reglages.defiDefaut || 'aucun');
     poserSwitch(O.$('#sommeil-fadein-input'), existant ? existant.fadeIn : reglages.fadeInDefaut !== false);
     poserSwitch(O.$('#sommeil-vibrer-input'), existant ? existant.vibrer : reglages.vibrerDefaut !== false);
 
@@ -386,7 +426,13 @@
       '#sommeil-vibrer-input'
     ].forEach((sel) => {
       const sw = O.$(sel);
-      sw.addEventListener('click', () => poserSwitch(sw, !lireSwitch(sw)));
+      sw.addEventListener('click', () => {
+        const actif = !lireSwitch(sw);
+        poserSwitch(sw, actif);
+        if (sel === '#sommeil-rappel-coucher') {
+          O.$('#sommeil-prerappel-select').disabled = !actif;
+        }
+      });
     });
 
     O.$('#btn-sommeil-tester-son').addEventListener('click', () => {
@@ -419,6 +465,7 @@
       }
 
       const nom = (O.$('#sommeil-nom-input').value || '').trim().slice(0, 48) || 'Profil de sommeil';
+      const existant = editionId ? callbacks.obtenirProfils().find((p) => p.id === editionId) : null;
       callbacks.surEnregistrer({
         id: editionId,
         nom: nom,
@@ -433,11 +480,14 @@
         prioritaire: lireSwitch(O.$('#sommeil-prioritaire')),
         activeLe: Date.now(),
         rappelCoucher: rappelCoucher,
+        preRappelMin: rappelCoucher ? (parseInt(O.$('#sommeil-prerappel-select').value, 10) || 0) : 0,
         alarmeLever: alarmeLever,
         sonnerie: O.$('#sommeil-sonnerie-select').value,
         snoozeMin: parseInt(O.$('#sommeil-snooze-select').value, 10) || 5,
+        defi: O.$('#sommeil-defi-select').value,
         fadeIn: lireSwitch(O.$('#sommeil-fadein-input')),
-        vibrer: lireSwitch(O.$('#sommeil-vibrer-input'))
+        vibrer: lireSwitch(O.$('#sommeil-vibrer-input')),
+        sauterDate: existant ? existant.sauterDate : null
       });
       fermer();
     });

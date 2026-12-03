@@ -7,7 +7,7 @@
    Aucune activation forcée : l'utilisateur choisit « Mettre à jour ». */
 'use strict';
 
-const CACHE = 'omni-reveil-v1';
+const CACHE = 'omni-reveil-v2';
 const PREFIXE = 'omni-reveil-';
 
 const FICHIERS = [
@@ -28,6 +28,7 @@ const FICHIERS = [
   './js/outils.js',
   './js/moteur-horaire.js',
   './js/stockage.js',
+  './js/son-perso.js',
   './js/audio.js',
   './js/ecran.js',
   './js/notifications.js',

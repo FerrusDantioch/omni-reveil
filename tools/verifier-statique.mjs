@@ -55,7 +55,8 @@ test('1. Hygiène dépôt et fichiers obligatoires', () => {
     'index.html',
     'manifest.json',
     'sw.js',
-    'css/styles.css'
+    'css/styles.css',
+    '.github/workflows/ci.yml'
   ];
   for (const rel of requis) {
     assert.ok(fs.existsSync(path.join(RACINE, rel)), `Fichier requis manquant : ${rel}`);

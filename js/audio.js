@@ -20,6 +20,10 @@
     contexte: null,
     enCours: false,
     gainPrincipal: null,
+    bufferPerso: null,
+    sourcePerso: null,
+    sourceApercuPerso: null,
+    gainApercu: null,
     minuteurBoucle: null,
     minuteurVibration: null,
     minuteurSecurite: null,
@@ -151,6 +155,61 @@
       }
     },
 
+    _obtenirContextePourDecodage() {
+      if (!this.supporte()) return null;
+      if (!this.contexte || this.contexte.state === 'closed') {
+        const Ctx = root.AudioContext || root.webkitAudioContext;
+        this.contexte = new Ctx();
+        if (typeof this.contexte.addEventListener === 'function') {
+          this.contexte.addEventListener('statechange', () => this._notifierEtat());
+        }
+      }
+      return this.contexte;
+    },
+
+    async validerBufferAudio(arrayBuffer) {
+      const ctx = this._obtenirContextePourDecodage();
+      if (!ctx) throw new Error('Web Audio API indisponible.');
+      try {
+        const buf = await ctx.decodeAudioData(arrayBuffer.slice(0));
+        if (!buf || !Number.isFinite(buf.duration) || buf.duration <= 0) {
+          throw new Error('Fichier audio vide.');
+        }
+        return buf;
+      } catch (e) {
+        throw new Error('Format audio non reconnu par ce navigateur.');
+      }
+    },
+
+    definirBufferPerso(audioBuffer) {
+      this.bufferPerso = audioBuffer || null;
+    },
+
+    viderBufferPerso() {
+      this.bufferPerso = null;
+    },
+
+    async chargerBufferPerso() {
+      if (!root.SonPersoOmni || !root.SonPersoOmni.disponible()) return null;
+      try {
+        const entree = await root.SonPersoOmni.chargerComplet();
+        if (!entree || !entree.octets) {
+          this.bufferPerso = null;
+          return null;
+        }
+        const buf = await this.validerBufferAudio(entree.octets);
+        this.bufferPerso = buf;
+        return {
+          nom: entree.nom,
+          taille: entree.taille,
+          duree: buf.duration
+        };
+      } catch (e) {
+        this.bufferPerso = null;
+        return null;
+      }
+    },
+
     _lancerAudioEnBoucle(sonnerie, fadeIn, volume) {
       const ctx = this.contexte;
       if (!ctx || ctx.state !== 'running') return false;
@@ -167,9 +226,24 @@
       gain.connect(ctx.destination);
       this.gainPrincipal = gain;
 
+      if (sonnerie === 'perso' && this.bufferPerso) {
+        try {
+          const src = ctx.createBufferSource();
+          src.buffer = this.bufferPerso;
+          src.loop = true;
+          src.connect(gain);
+          src.start(maintenant + 0.02);
+          this.sourcePerso = src;
+          return true;
+        } catch (e) {
+          /* Repli sur Aube si la source perso échoue */
+        }
+      }
+
+      const motifEffectif = sonnerie === 'perso' ? 'aube' : sonnerie;
       const iteration = () => {
         if (!this.enCours || !this.contexte || this.contexte.state !== 'running') return;
-        const dureeMs = this._jouerMotif(sonnerie, gain);
+        const dureeMs = this._jouerMotif(motifEffectif, gain);
         this.minuteurBoucle = setTimeout(iteration, dureeMs);
       };
       iteration();
@@ -224,12 +298,28 @@
       this.arreterApercu();
       return this.deverrouiller().then((ok) => {
         if (!ok || !this.contexte) return false;
-        const gain = this.contexte.createGain();
-        gain.gain.setValueAtTime(Math.max(0.05, this._intensite(volume)), this.contexte.currentTime);
-        gain.connect(this.contexte.destination);
-        const duree = this._jouerMotif(sonnerie || 'aube', gain);
+        const ctx = this.contexte;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(Math.max(0.05, this._intensite(volume)), ctx.currentTime);
+        gain.connect(ctx.destination);
+        this.gainApercu = gain;
+
+        if (sonnerie === 'perso' && this.bufferPerso) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.bufferPerso;
+          src.loop = false;
+          src.connect(gain);
+          const dureeExtrait = Math.min(5, Math.max(0.5, this.bufferPerso.duration));
+          src.start(ctx.currentTime + 0.02, 0, dureeExtrait);
+          this.sourceApercuPerso = src;
+          this.minuteurApercu = setTimeout(() => this.arreterApercu(), dureeExtrait * 1000 + 150);
+          return true;
+        }
+
+        const motifEffectif = sonnerie === 'perso' ? 'aube' : (sonnerie || 'aube');
+        const duree = this._jouerMotif(motifEffectif, gain);
         this.minuteurApercu = setTimeout(() => {
-          try { gain.disconnect(); } catch (e) { /* noop */ }
+          this.arreterApercu();
         }, duree + 200);
         return true;
       });
@@ -238,6 +328,34 @@
     arreterApercu() {
       clearTimeout(this.minuteurApercu);
       this.minuteurApercu = null;
+      if (this.sourceApercuPerso) {
+        try { this.sourceApercuPerso.stop(); } catch (e) { /* noop */ }
+        try { this.sourceApercuPerso.disconnect(); } catch (e) { /* noop */ }
+        this.sourceApercuPerso = null;
+      }
+      if (this.gainApercu) {
+        try { this.gainApercu.disconnect(); } catch (e) { /* noop */ }
+        this.gainApercu = null;
+      }
+    },
+
+    /* Pré-rappel très doux avant l'heure du coucher */
+    jouerPreRappelCoucher(volume) {
+      return this.deverrouiller().then((ok) => {
+        if (!ok || !this.contexte || this.contexte.state !== 'running') return false;
+        const ctx = this.contexte;
+        const gain = ctx.createGain();
+        const niveau = Math.max(0.025, this._intensite(volume) * 0.32);
+        gain.gain.setValueAtTime(niveau, ctx.currentTime);
+        gain.connect(ctx.destination);
+        const t = ctx.currentTime + 0.03;
+        this._jouerNote(ctx, gain, 440.00, t, 0.45, 'sine', 0.30);
+        this._jouerNote(ctx, gain, 392.00, t + 0.38, 0.65, 'sine', 0.25);
+        setTimeout(() => {
+          try { gain.disconnect(); } catch (e) { /* noop */ }
+        }, 1300);
+        return true;
+      });
     },
 
     /* Rappel doux pour l'heure du coucher : 3 notes descendantes apaisantes */
@@ -273,6 +391,12 @@
         try { osc.stop(); } catch (e) { /* déjà arrêté */ }
       });
       this.oscillateursActifs.clear();
+
+      if (this.sourcePerso) {
+        try { this.sourcePerso.stop(); } catch (e) { /* déjà arrêté */ }
+        try { this.sourcePerso.disconnect(); } catch (e) { /* noop */ }
+        this.sourcePerso = null;
+      }
 
       if (this.gainPrincipal) {
         try { this.gainPrincipal.disconnect(); } catch (e) { /* noop */ }

@@ -27,6 +27,7 @@
   <script defer src="./js/outils.js"></script>
   <script defer src="./js/moteur-horaire.js"></script>
   <script defer src="./js/stockage.js"></script>
+  <script defer src="./js/son-perso.js"></script>
   <script defer src="./js/audio.js"></script>
   <script defer src="./js/ecran.js"></script>
   <script defer src="./js/notifications.js"></script>
@@ -129,6 +130,20 @@
          ONGLET 1 : ALARMES CLASSIQUES
          ===================================================== -->
     <section id="panel-alarmes" class="panneau" role="tabpanel" aria-labelledby="tab-alarmes">
+      <div class="carte sieste-bloc">
+        <div class="carte-tete">
+          <div>
+            <p class="etiquette">Sieste rapide</p>
+            <p class="aide">Crée en un appui une alarme ponctuelle (montée progressive).</p>
+          </div>
+        </div>
+        <div id="sieste-raccourcis" class="sieste-grille">
+          <button type="button" id="btn-sieste-20" class="bouton bouton-petit" data-sieste="20">+ 20 min</button>
+          <button type="button" id="btn-sieste-45" class="bouton bouton-petit" data-sieste="45">+ 45 min</button>
+          <button type="button" id="btn-sieste-90" class="bouton bouton-petit" data-sieste="90">+ 1 h 30</button>
+        </div>
+      </div>
+
       <button type="button" id="btn-nouvelle-alarme" class="bouton bouton-principal bouton-large">+ Nouvelle alarme</button>
       <ul id="liste-alarmes" class="liste-cartes"></ul>
       <p id="alarmes-vide" class="vide" hidden>Aucune alarme enregistrée pour l’instant. Ajoute ta première alarme avec le bouton ci-dessus.</p>
@@ -169,6 +184,7 @@
             <option value="carillon">Carillon doux</option>
             <option value="impulsion">Impulsion nette</option>
             <option value="cristal">Éveil astral</option>
+            <option value="perso">Sonnerie personnelle (local)</option>
           </select>
         </label>
 
@@ -181,6 +197,15 @@
             <option value="15">15 minutes</option>
             <option value="20">20 minutes</option>
             <option value="30">30 minutes</option>
+          </select>
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Défi anti-rendormissement par défaut</span>
+          <select id="reg-defi" class="champ-select">
+            <option value="aucun">Aucun (arrêt direct)</option>
+            <option value="appui-long">Maintenir 2 s pour arrêter</option>
+            <option value="calcul">Petit calcul mental</option>
           </select>
         </label>
 
@@ -201,6 +226,20 @@
           <button type="button" id="btn-test-vibration" class="bouton bouton-petit">Tester vibration</button>
           <button type="button" id="btn-test-sonnerie-ecran" class="bouton bouton-petit">Simuler un réveil</button>
         </div>
+      </div>
+
+      <div class="carte">
+        <p class="etiquette">Sonnerie personnelle (stockage local IndexedDB)</p>
+        <p class="aide">Importe un fichier audio (MP3, OGG, WAV, M4A — max 10 Mo) conservé uniquement sur ton appareil. En cas d’indisponibilité, Omni-Réveil bascule automatiquement sur « Aube lavande ».</p>
+        <p id="son-perso-etat" class="aide">Aucune sonnerie personnelle enregistrée.</p>
+        <div class="rangee-actions">
+          <button type="button" id="btn-son-perso-importer" class="bouton bouton-petit">Choisir un fichier audio</button>
+          <button type="button" id="btn-son-perso-tester" class="bouton bouton-petit" disabled>Écouter l’extrait</button>
+          <button type="button" id="btn-son-perso-supprimer" class="bouton bouton-petit bouton-danger" disabled>Supprimer</button>
+        </div>
+        <input type="file" id="input-son-perso" accept="audio/*,.mp3,.ogg,.wav,.m4a" hidden>
+        <p id="son-perso-msg" class="succes-msg" role="status" hidden></p>
+        <p id="son-perso-err" class="erreur" role="alert" hidden></p>
       </div>
 
       <div class="carte carte-bleu">
@@ -318,6 +357,7 @@
               <option value="carillon">Carillon doux</option>
               <option value="impulsion">Impulsion nette</option>
               <option value="cristal">Éveil astral</option>
+              <option value="perso">Sonnerie personnelle (local)</option>
             </select>
             <button type="button" id="btn-alarme-tester-son" class="bouton bouton-petit">Écouter</button>
           </div>
@@ -332,6 +372,15 @@
             <option value="15">15 minutes</option>
             <option value="20">20 minutes</option>
             <option value="30">30 minutes</option>
+          </select>
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Défi anti-rendormissement</span>
+          <select id="alarme-defi-select" class="champ-select">
+            <option value="aucun">Aucun (arrêt direct)</option>
+            <option value="appui-long">Maintenir 2 s pour arrêter</option>
+            <option value="calcul">Petit calcul mental</option>
           </select>
         </label>
 
@@ -419,6 +468,16 @@
           <button type="button" id="sommeil-rappel-coucher" class="switch" role="switch" aria-checked="true" aria-label="Rappel doux au coucher"></button>
         </div>
 
+        <label class="champ">
+          <span class="etiquette">Rappel anticipé avant le coucher</span>
+          <select id="sommeil-prerappel-select" class="champ-select">
+            <option value="0">Aucun</option>
+            <option value="15">15 minutes avant</option>
+            <option value="30">30 minutes avant</option>
+            <option value="45">45 minutes avant</option>
+          </select>
+        </label>
+
         <div class="switch-ligne">
           <span>Alarme de réveil à l’heure du lever</span>
           <button type="button" id="sommeil-alarme-lever" class="switch" role="switch" aria-checked="true" aria-label="Alarme de réveil au lever"></button>
@@ -437,6 +496,7 @@
               <option value="carillon">Carillon doux</option>
               <option value="impulsion">Impulsion nette</option>
               <option value="cristal">Éveil astral</option>
+              <option value="perso">Sonnerie personnelle (local)</option>
             </select>
             <button type="button" id="btn-sommeil-tester-son" class="bouton bouton-petit">Écouter</button>
           </div>
@@ -451,6 +511,15 @@
             <option value="15">15 minutes</option>
             <option value="20">20 minutes</option>
             <option value="30">30 minutes</option>
+          </select>
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Défi anti-rendormissement</span>
+          <select id="sommeil-defi-select" class="champ-select">
+            <option value="aucun">Aucun (arrêt direct)</option>
+            <option value="appui-long">Maintenir 2 s pour arrêter</option>
+            <option value="calcul">Petit calcul mental</option>
           </select>
         </label>
 
@@ -489,7 +558,7 @@
           <img src="./icons/icon-192.png" alt="" width="48" height="48" class="logo">
           <div>
             <p class="marque">Omni<span>-Réveil</span></p>
-            <p id="apropos-version" class="mono aide">Version 1.0.0</p>
+            <p id="apropos-version" class="mono aide">Version 1.1.0</p>
           </div>
         </div>
         <p>Réveil et assistant de rythme de sommeil 100 % hors ligne, sans compte et sans serveur, conçu en complément d’<em>Omni-Time</em> et d’<em>Omni-Agenda</em>. Toutes tes alarmes et tes profils restent uniquement sur ton appareil.</p>
@@ -538,6 +607,22 @@
       </div>
 
       <button type="button" id="btn-sonnerie-arreter" class="bouton bouton-principal bouton-geante">Arrêter</button>
+
+      <div id="sonnerie-defi-appui" class="defi-boite" hidden>
+        <p class="aide">Maintiens le bouton pendant 2 secondes pour couper la sonnerie.</p>
+        <progress id="sonnerie-defi-jauge" class="jauge-defi" max="100" value="0"></progress>
+        <button type="button" id="btn-sonnerie-maintenir" class="bouton bouton-principal bouton-geante">Maintenir 2 s pour arrêter</button>
+      </div>
+
+      <form id="sonnerie-defi-calcul" class="defi-boite" novalidate hidden>
+        <p class="etiquette">Défi de réveil</p>
+        <p id="sonnerie-calcul-enonce" class="calcul-enonce">14 + 8 = ?</p>
+        <label class="sr-only" for="sonnerie-calcul-input">Résultat du calcul</label>
+        <input id="sonnerie-calcul-input" class="champ-input champ-time" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Ta réponse">
+        <p id="sonnerie-calcul-erreur" class="erreur" role="alert" hidden></p>
+        <button type="submit" id="btn-sonnerie-calcul-valider" class="bouton bouton-principal bouton-large">Valider et arrêter</button>
+      </form>
+
       <button type="button" id="btn-sonnerie-snooze" class="bouton bouton-large">Snooze (+5 min)</button>
     </div>
   </div>

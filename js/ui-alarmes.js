@@ -20,6 +20,9 @@
     surEnregistrer: () => {},
     surBasculer: () => {},
     surSupprimer: () => {},
+    surSauter: () => {},
+    surAnnulerSaut: () => {},
+    surSieste: () => {},
     surTesterSon: () => {}
   };
 
@@ -40,12 +43,18 @@
     ul.textContent = '';
     vide.hidden = alarmes.length > 0;
     const maintenant = new Date();
+    const aujIso = Moteur.cleDateLocale(maintenant);
 
     for (let i = 0; i < alarmes.length; i++) {
       const a = alarmes[i];
       const prochaine = Moteur.calculerProchaineAlarmeClassique(a, maintenant);
+      const prochaineSansSaut = a.jours.length > 0
+        ? Moteur.calculerProchaineAlarmeClassique(a, maintenant, { ignorerSaut: true })
+        : null;
+      const sautActif = Boolean(a.active && a.sauterDate && a.sauterDate >= aujIso);
       const resumeJours = Moteur.formaterResumeJours(a.jours);
       const infoSon = Moteur.SONNERIES_INFOS[a.sonnerie] || Moteur.SONNERIES_INFOS.aube;
+      const infoDefi = (a.defi && a.defi !== 'aucun') ? Moteur.DEFIS_INFOS[a.defi] : null;
 
       const switchBtn = O.creerEl('button', {
         type: 'button',
@@ -71,10 +80,30 @@
 
       const badges = O.creerEl('ul', { className: 'badges-liste' }, [
         O.creerEl('li', { className: 'badge badge-or', textContent: resumeJours }),
+        sautActif ? O.creerEl('li', { className: 'badge badge-bleu', textContent: 'Passée le ' + Moteur.formaterDateCourteFr(a.sauterDate) }) : null,
         O.creerEl('li', { className: 'badge', textContent: infoSon.nom }),
         a.fadeIn ? O.creerEl('li', { className: 'badge', textContent: 'Fade-in' }) : null,
-        O.creerEl('li', { className: 'badge', textContent: 'Snooze ' + a.snoozeMin + ' min' })
+        O.creerEl('li', { className: 'badge', textContent: 'Snooze ' + a.snoozeMin + ' min' }),
+        infoDefi ? O.creerEl('li', { className: 'badge badge-or', textContent: infoDefi.nom }) : null
       ]);
+
+      let btnSaut = null;
+      if (sautActif) {
+        btnSaut = O.creerEl('button', {
+          type: 'button',
+          className: 'bouton bouton-petit',
+          textContent: 'Annuler le saut'
+        });
+        btnSaut.addEventListener('click', () => callbacks.surAnnulerSaut(a.id));
+      } else if (a.active && a.jours.length > 0 && prochaineSansSaut) {
+        const dateCible = Moteur.cleDateLocale(prochaineSansSaut.date);
+        btnSaut = O.creerEl('button', {
+          type: 'button',
+          className: 'bouton bouton-petit',
+          textContent: 'Passer la prochaine'
+        });
+        btnSaut.addEventListener('click', () => callbacks.surSauter(a.id, dateCible));
+      }
 
       const btnModifier = O.creerEl('button', {
         type: 'button',
@@ -95,7 +124,7 @@
 
       const pied = O.creerEl('div', { className: 'carte-pied' }, [
         O.creerEl('span', { className: 'aide', textContent: a.vibrer ? 'Son + vibration' : 'Son seul' }),
-        O.creerEl('div', { className: 'rangee-actions' }, [btnModifier, btnSupprimer])
+        O.creerEl('div', { className: 'rangee-actions' }, [btnSaut, btnModifier, btnSupprimer])
       ]);
 
       const li = O.creerEl('li', {
@@ -155,6 +184,7 @@
     O.$('#alarme-libelle-input').value = existante ? existante.libelle : '';
     O.$('#alarme-sonnerie-select').value = existante ? existante.sonnerie : (reglages.sonnerieDefaut || 'aube');
     O.$('#alarme-snooze-select').value = String(existante ? existante.snoozeMin : (reglages.snoozeDefaut || 5));
+    O.$('#alarme-defi-select').value = existante ? (existante.defi || 'aucun') : (reglages.defiDefaut || 'aucun');
     poserSwitch(O.$('#alarme-fadein-input'), existante ? existante.fadeIn : reglages.fadeInDefaut !== false);
     poserSwitch(O.$('#alarme-vibrer-input'), existante ? existante.vibrer : reglages.vibrerDefaut !== false);
 
@@ -176,6 +206,16 @@
     const btnNouvelle = O.$('#btn-nouvelle-alarme');
     if (btnNouvelle) {
       btnNouvelle.addEventListener('click', () => ouvrirModale(null, btnNouvelle));
+    }
+
+    const siesteBloc = O.$('#sieste-raccourcis');
+    if (siesteBloc) {
+      siesteBloc.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-sieste]');
+        if (!btn) return;
+        const minutes = parseInt(btn.dataset.sieste, 10) || 20;
+        callbacks.surSieste(minutes);
+      });
     }
 
     const fermer = () => O.Modales.fermer(O.$('#modale-alarme'));
@@ -221,6 +261,7 @@
       }
 
       const libelle = (O.$('#alarme-libelle-input').value || '').trim().slice(0, 48) || 'Alarme';
+      const existante = editionId ? callbacks.obtenirAlarmes().find((a) => a.id === editionId) : null;
       callbacks.surEnregistrer({
         id: editionId,
         libelle: libelle,
@@ -230,8 +271,10 @@
         active: true,
         sonnerie: O.$('#alarme-sonnerie-select').value,
         snoozeMin: parseInt(O.$('#alarme-snooze-select').value, 10) || 5,
+        defi: O.$('#alarme-defi-select').value,
         fadeIn: lireSwitch(O.$('#alarme-fadein-input')),
-        vibrer: lireSwitch(O.$('#alarme-vibrer-input'))
+        vibrer: lireSwitch(O.$('#alarme-vibrer-input')),
+        sauterDate: existante ? existante.sauterDate : null
       });
       fermer();
     });

@@ -42,6 +42,7 @@
     fadeInDefaut: true,
     vibrerDefaut: true,
     snoozeDefaut: 5,
+    defiDefaut: 'aucun',
     paletteChevet: 'lavande',
     luminositeChevet: 'tamisee',
     wakeLockChevet: true,
@@ -64,6 +65,19 @@
 
   function nettoyerSonnerie(val, defaut) {
     return Moteur.SONNERIES.includes(val) ? val : (defaut || 'aube');
+  }
+
+  function nettoyerDefi(val, defaut) {
+    return Moteur.DEFIS.includes(val) ? val : (defaut || 'aucun');
+  }
+
+  function nettoyerSauterDate(val) {
+    return Moteur.estDateIsoCourte(val) ? val : null;
+  }
+
+  function nettoyerPreRappel(val) {
+    const n = Math.round(Number(val));
+    return Moteur.PRE_RAPPELS_COUCHER.includes(n) ? n : 0;
   }
 
   function nettoyerSnoozeMin(val, defaut) {
@@ -105,6 +119,7 @@
       fadeInDefaut: typeof o.fadeInDefaut === 'boolean' ? o.fadeInDefaut : REGLAGES_DEFAUT.fadeInDefaut,
       vibrerDefaut: typeof o.vibrerDefaut === 'boolean' ? o.vibrerDefaut : REGLAGES_DEFAUT.vibrerDefaut,
       snoozeDefaut: nettoyerSnoozeMin(o.snoozeDefaut, REGLAGES_DEFAUT.snoozeDefaut),
+      defiDefaut: nettoyerDefi(o.defiDefaut, REGLAGES_DEFAUT.defiDefaut),
       paletteChevet: PALETTES_CHEVET.includes(o.paletteChevet) ? o.paletteChevet : REGLAGES_DEFAUT.paletteChevet,
       luminositeChevet: LUMINOSITES_CHEVET.includes(o.luminositeChevet) ? o.luminositeChevet : REGLAGES_DEFAUT.luminositeChevet,
       wakeLockChevet: typeof o.wakeLockChevet === 'boolean' ? o.wakeLockChevet : REGLAGES_DEFAUT.wakeLockChevet,
@@ -127,7 +142,9 @@
       sonnerie: nettoyerSonnerie(a.sonnerie, 'aube'),
       fadeIn: a.fadeIn !== false,
       vibrer: a.vibrer !== false,
-      snoozeMin: nettoyerSnoozeMin(a.snoozeMin, 5)
+      snoozeMin: nettoyerSnoozeMin(a.snoozeMin, 5),
+      defi: nettoyerDefi(a.defi, 'aucun'),
+      sauterDate: nettoyerSauterDate(a.sauterDate)
     };
   }
 
@@ -165,11 +182,14 @@
       prioritaire: Boolean(p.prioritaire),
       activeLe: Number.isFinite(Number(p.activeLe)) ? Number(p.activeLe) : 0,
       rappelCoucher: p.rappelCoucher !== false,
+      preRappelMin: nettoyerPreRappel(p.preRappelMin),
       alarmeLever: p.alarmeLever !== false,
       sonnerie: nettoyerSonnerie(p.sonnerie, 'aube'),
       fadeIn: p.fadeIn !== false,
       vibrer: p.vibrer !== false,
-      snoozeMin: nettoyerSnoozeMin(p.snoozeMin, 5)
+      snoozeMin: nettoyerSnoozeMin(p.snoozeMin, 5),
+      defi: nettoyerDefi(p.defi, 'aucun'),
+      sauterDate: nettoyerSauterDate(p.sauterDate)
     };
   }
 
@@ -184,7 +204,8 @@
       sonnerie: nettoyerSonnerie(s.sonnerie, 'aube'),
       fadeIn: s.fadeIn !== false,
       vibrer: s.vibrer !== false,
-      snoozeMin: nettoyerSnoozeMin(s.snoozeMin, 5)
+      snoozeMin: nettoyerSnoozeMin(s.snoozeMin, 5),
+      defi: nettoyerDefi(s.defi, 'aucun')
     };
   }
 
@@ -262,14 +283,16 @@
       ecrireBrut(CLES.initialise, true);
     }
 
-    const alarmes = dedupliquerIds(
-      Array.isArray(alarmesRaw) ? alarmesRaw.map(nettoyerAlarme).filter(Boolean) : []
+    const maintenant = Date.now();
+    const alarmes = Moteur.purgerSautsExpires(
+      dedupliquerIds(Array.isArray(alarmesRaw) ? alarmesRaw.map(nettoyerAlarme).filter(Boolean) : []),
+      maintenant
     );
-    const profils = dedupliquerIds(
-      Array.isArray(profilsRaw) ? profilsRaw.map(nettoyerProfilSommeil).filter(Boolean) : []
+    const profils = Moteur.purgerSautsExpires(
+      dedupliquerIds(Array.isArray(profilsRaw) ? profilsRaw.map(nettoyerProfilSommeil).filter(Boolean) : []),
+      maintenant
     );
     const snoozesRaw = lireBrut(CLES.snoozes, []);
-    const maintenant = Date.now();
     const snoozes = Array.isArray(snoozesRaw)
       ? snoozesRaw.map(nettoyerSnooze).filter((s) => s && s.cibleTs >= maintenant - Moteur.FENETRE_RATTRAPAGE_MS)
       : [];
@@ -335,7 +358,9 @@
         sonnerie: a.sonnerie,
         fadeIn: Boolean(a.fadeIn),
         vibrer: Boolean(a.vibrer),
-        snoozeMin: a.snoozeMin
+        snoozeMin: a.snoozeMin,
+        defi: a.defi || 'aucun',
+        sauterDate: a.sauterDate || null
       })),
       profilsSommeil: profils.map((p) => ({
         id: p.id,
@@ -351,11 +376,14 @@
         prioritaire: Boolean(p.prioritaire),
         activeLe: Number(p.activeLe) || 0,
         rappelCoucher: Boolean(p.rappelCoucher),
+        preRappelMin: p.preRappelMin || 0,
         alarmeLever: Boolean(p.alarmeLever),
         sonnerie: p.sonnerie,
         fadeIn: Boolean(p.fadeIn),
         vibrer: Boolean(p.vibrer),
-        snoozeMin: p.snoozeMin
+        snoozeMin: p.snoozeMin,
+        defi: p.defi || 'aucun',
+        sauterDate: p.sauterDate || null
       })),
       reglages: reglages
     };
@@ -375,6 +403,8 @@
     if (typeof a.active !== 'boolean') return null;
     if (a.sonnerie !== undefined && !Moteur.SONNERIES.includes(a.sonnerie)) return null;
     if (a.snoozeMin !== undefined && !estEntierDansBornes(a.snoozeMin, 1, 60)) return null;
+    if (a.defi !== undefined && !Moteur.DEFIS.includes(a.defi)) return null;
+    if (a.sauterDate !== undefined && a.sauterDate !== null && !Moteur.estDateIsoCourte(a.sauterDate)) return null;
 
     return nettoyerAlarme(a);
   }
@@ -396,6 +426,9 @@
     if (typeof p.actif !== 'boolean') return null;
     if (p.sonnerie !== undefined && !Moteur.SONNERIES.includes(p.sonnerie)) return null;
     if (p.snoozeMin !== undefined && !estEntierDansBornes(p.snoozeMin, 1, 60)) return null;
+    if (p.defi !== undefined && !Moteur.DEFIS.includes(p.defi)) return null;
+    if (p.preRappelMin !== undefined && !Moteur.PRE_RAPPELS_COUCHER.includes(p.preRappelMin)) return null;
+    if (p.sauterDate !== undefined && p.sauterDate !== null && !Moteur.estDateIsoCourte(p.sauterDate)) return null;
 
     return nettoyerProfilSommeil(p);
   }

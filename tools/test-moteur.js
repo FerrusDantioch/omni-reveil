@@ -220,3 +220,154 @@ test('6. Export / Import JSON : aller-retour, fusion, remplacement et validation
   });
   assert.equal(Stockage.analyserImportJson(heureInvalide).ok, false);
 });
+
+test('7. Saut d\'occurrence (alarme classique récurrente & purge expirée)', () => {
+  const lunMatin = new Date(2026, 11, 7, 6, 30, 0); // Lundi 7 déc 2026
+  const alarme = {
+    id: 'al-saut', libelle: 'Boulot', heure: 7, minute: 0,
+    jours: [1, 2, 3, 4, 5], active: true, sauterDate: '2026-12-07'
+  };
+
+  // Prochaine sonnerie saute lundi 7 -> mardi 8
+  const occ = Moteur.calculerProchaineAlarmeClassique(alarme, lunMatin);
+  assert.equal(Moteur.cleDateLocale(occ.date), '2026-12-08');
+
+  // Avec ignorerSaut = true -> lundi 7
+  const occSansSaut = Moteur.calculerProchaineAlarmeClassique(alarme, lunMatin, { ignorerSaut: true });
+  assert.equal(Moteur.cleDateLocale(occSansSaut.date), '2026-12-07');
+
+  // Détection à 07:00 lundi 7 ignorée, mardi 8 déclenchée
+  const detLun = Moteur.detecterDeclenchements({
+    alarmes: [alarme], profils: [], snoozes: [], declenches: {},
+    maintenant: new Date(2026, 11, 7, 7, 0, 10)
+  });
+  assert.equal(detLun.levers.length, 0);
+
+  const detMar = Moteur.detecterDeclenchements({
+    alarmes: [alarme], profils: [], snoozes: [], declenches: {},
+    maintenant: new Date(2026, 11, 8, 7, 0, 10)
+  });
+  assert.equal(detMar.levers.length, 1);
+
+  // Purge des sauts passés
+  const purges = Moteur.purgerSautsExpires([alarme], new Date(2026, 11, 8, 8, 0, 0));
+  assert.equal(purges[0].sauterDate, null);
+});
+
+test('8. Saut d\'une nuit sur profil de sommeil (pré-rappel, coucher et lever)', () => {
+  // Dimanche 6 déc 2026 à 21:00 -> prochain lever lundi 7 déc
+  const dimSoir = new Date(2026, 11, 6, 21, 0, 0);
+  const profil = {
+    id: 'p-saut', nom: 'Semaine', jours: [1, 2, 3, 4, 5],
+    coucherH: 23, coucherM: 0, leverH: 6, leverM: 30, dureeMin: 450,
+    actif: true, prioritaire: false, activeLe: 1000,
+    rappelCoucher: true, preRappelMin: 30, alarmeLever: true,
+    sauterDate: '2026-12-07', defi: 'calcul'
+  };
+
+  assert.equal(Moteur.calculerProchaineDateLeverProfil([profil], 'p-saut', dimSoir), '2026-12-07');
+
+  // Le saut de lundi 7 reporte le prochain lever au mardi 8 et le prochain coucher au lundi 7 23:00
+  const evts = Moteur.calculerProchainsEvenementsSommeil([profil], dimSoir);
+  assert.equal(Moteur.cleDateLocale(evts.prochainCoucher.date), '2026-12-07');
+  assert.equal(Moteur.cleDateLocale(evts.prochainLever.date), '2026-12-08');
+
+  // Ni pré-rappel (22:30), ni coucher (23:00), ni lever (06:30) ne se déclenchent pour la nuit sautée
+  const detPre = Moteur.detecterDeclenchements({
+    alarmes: [], profils: [profil], snoozes: [], declenches: {},
+    maintenant: new Date(2026, 11, 6, 22, 30, 10)
+  });
+  assert.equal(detPre.couchers.length, 0);
+
+  const detLever = Moteur.detecterDeclenchements({
+    alarmes: [], profils: [profil], snoozes: [], declenches: {},
+    maintenant: new Date(2026, 11, 7, 6, 30, 10)
+  });
+  assert.equal(detLever.levers.length, 0);
+});
+
+test('9. Rappel anticipé de coucher (preRappelMin) avec passage minuit', () => {
+  // Réveil lundi 7 déc, coucher dimanche 6 à 23:00, pré-rappel 30 min -> 22:30 dimanche
+  const profil = {
+    id: 'p-pre', nom: 'Semaine', jours: [1],
+    coucherH: 23, coucherM: 0, leverH: 6, leverM: 30, dureeMin: 450,
+    actif: true, prioritaire: false, activeLe: 1000,
+    rappelCoucher: true, preRappelMin: 30, alarmeLever: true, defi: 'appui-long'
+  };
+
+  const detPre = Moteur.detecterDeclenchements({
+    alarmes: [], profils: [profil], snoozes: [], declenches: {},
+    maintenant: new Date(2026, 11, 6, 22, 30, 20)
+  });
+  assert.equal(detPre.couchers.length, 1);
+  assert.equal(detPre.couchers[0].type, 'precoucher');
+  assert.equal(detPre.couchers[0].avanceMin, 30);
+
+  const detCoucher = Moteur.detecterDeclenchements({
+    alarmes: [], profils: [profil], snoozes: [], declenches: {},
+    maintenant: new Date(2026, 11, 6, 23, 0, 20)
+  });
+  assert.equal(detCoucher.couchers.length, 1);
+  assert.equal(detCoucher.couchers[0].type, 'coucher');
+
+  const detLever = Moteur.detecterDeclenchements({
+    alarmes: [], profils: [profil], snoozes: [], declenches: {},
+    maintenant: new Date(2026, 11, 7, 6, 30, 20)
+  });
+  assert.equal(detLever.levers.length, 1);
+  assert.equal(detLever.levers[0].defi, 'appui-long');
+});
+
+test('10. Sieste rapide et générateur de défi calcul mental', () => {
+  // 23:40 + 45 min -> 00:25 lendemain
+  const tard = new Date(2026, 11, 6, 23, 40, 10);
+  const sieste = Moteur.creerAlarmeSieste(45, tard, { sonnerieDefaut: 'carillon', vibrerDefaut: false, snoozeDefaut: 10 });
+  assert.equal(sieste.heure, 0);
+  assert.equal(sieste.minute, 26); // ceil((23:40:10 + 45m) / 60s) = 00:26
+  assert.deepEqual(sieste.jours, []);
+  assert.equal(sieste.active, true);
+  assert.equal(sieste.sonnerie, 'carillon');
+  assert.equal(sieste.vibrer, false);
+  assert.equal(sieste.snoozeMin, 10);
+
+  // Vérification de 50 calculs aléatoires toujours positifs et exacts
+  for (let i = 0; i < 50; i++) {
+    const defi = Moteur.genererDefiCalcul();
+    assert.ok(defi.reponse > 0, 'La réponse doit être strictement positive');
+    assert.match(defi.enonce, /^\d+ [+\u2212] \d+ = \?$/);
+  }
+});
+
+test('11. Validation JSON des nouveaux champs & rétrocompatibilité v1.0.0', () => {
+  const ancienV1 = JSON.stringify({
+    application: 'omni-reveil',
+    version: 1,
+    alarmes: [{ id: 'old-1', libelle: 'Ancienne', heure: 7, minute: 30, jours: [1], active: true }],
+    profilsSommeil: [{ id: 'old-p', nom: 'Ancien', jours: [1], coucherH: 23, coucherM: 0, dureeMin: 480, actif: true }]
+  });
+  const okAncien = Stockage.analyserImportJson(ancienV1);
+  assert.equal(okAncien.ok, true);
+  assert.equal(okAncien.donnees.alarmes[0].defi, 'aucun');
+  assert.equal(okAncien.donnees.alarmes[0].sauterDate, null);
+  assert.equal(okAncien.donnees.profils[0].preRappelMin, 0);
+
+  const nouveauValide = JSON.stringify({
+    application: 'omni-reveil',
+    version: 1,
+    alarmes: [{ id: 'new-1', libelle: 'Perso', heure: 8, minute: 0, jours: [2], active: true, sonnerie: 'perso', defi: 'calcul', sauterDate: '2026-12-08' }],
+    profilsSommeil: [{ id: 'new-p', nom: 'Complet', jours: [2], coucherH: 23, coucherM: 0, dureeMin: 480, actif: true, preRappelMin: 15, defi: 'appui-long', sauterDate: '2026-12-08' }]
+  });
+  const okNouveau = Stockage.analyserImportJson(nouveauValide);
+  assert.equal(okNouveau.ok, true);
+  assert.equal(okNouveau.donnees.alarmes[0].sonnerie, 'perso');
+  assert.equal(okNouveau.donnees.alarmes[0].defi, 'calcul');
+  assert.equal(okNouveau.donnees.profils[0].preRappelMin, 15);
+
+  const defiInvalide = JSON.stringify({
+    application: 'omni-reveil',
+    version: 1,
+    alarmes: [{ libelle: 'Bad', heure: 8, minute: 0, jours: [], active: true, defi: 'inconnu' }],
+    profilsSommeil: []
+  });
+  assert.equal(Stockage.analyserImportJson(defiInvalide).ok, false);
+});
