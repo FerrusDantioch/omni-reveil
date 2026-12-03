@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<!--
+  Omni-Réveil — © 2026 Ferrus Dantioch
+  Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+  https://creativecommons.org/licenses/by-nc-nd/4.0/
+-->
+<html lang="fr" data-theme="omni">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>Omni-Réveil — Réveil &amp; sommeil hors ligne</title>
+  <meta name="description" content="Omni-Réveil — réveil et gestion des plages de sommeil multi-profils 100 % hors ligne, sans compte ni serveur. Écosystème Omni-système.">
+  <meta name="theme-color" content="#14111d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Omni-Réveil">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="./icons/favicon.ico" sizes="32x32 48x48">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./css/styles.css">
+
+  <script src="./js/theme-init.js"></script>
+  <script defer src="./js/outils.js"></script>
+  <script defer src="./js/moteur-horaire.js"></script>
+  <script defer src="./js/stockage.js"></script>
+  <script defer src="./js/audio.js"></script>
+  <script defer src="./js/ecran.js"></script>
+  <script defer src="./js/notifications.js"></script>
+  <script defer src="./js/ui-alarmes.js"></script>
+  <script defer src="./js/ui-sommeil.js"></script>
+  <script defer src="./js/ui-chevet.js"></script>
+  <script defer src="./js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu-principal">Aller au contenu</a>
+  <p id="annonce" class="annonce" role="status" aria-live="polite"></p>
+
+  <main id="contenu-principal" class="page" tabindex="-1">
+    <header class="entete">
+      <div class="marque-bloc">
+        <img class="logo" src="./icons/icon-192.png" alt="" width="40" height="40">
+        <h1 class="marque">Omni<span>-Réveil</span></h1>
+      </div>
+      <div class="entete-actions">
+        <button type="button" id="btn-ouvrir-chevet" class="bouton bouton-petit">Mode chevet</button>
+        <button type="button" id="btn-ouvrir-apropos" class="bouton bouton-petit">À propos</button>
+      </div>
+    </header>
+
+    <!-- Bandeau de mise à jour Service Worker -->
+    <div id="bandeau-mise-a-jour" class="bandeau" role="status" hidden>
+      <div>
+        <p class="etiquette">Mise à jour disponible</p>
+        <p><strong>Une nouvelle version d’Omni-Réveil est prête.</strong> Tes alarmes et tes profils de sommeil restent intactes.</p>
+      </div>
+      <div class="rangee-actions">
+        <button type="button" id="btn-maj-appliquer" class="bouton bouton-principal bouton-petit">Mettre à jour</button>
+        <button type="button" id="btn-maj-plus-tard" class="bouton bouton-petit">Plus tard</button>
+      </div>
+    </div>
+
+    <!-- Bandeau rappel doux de coucher -->
+    <div id="bandeau-coucher" class="bandeau bandeau-bleu" role="status" hidden>
+      <div>
+        <p class="etiquette">Rappel de coucher</p>
+        <p><strong id="bandeau-coucher-titre">Il est l’heure de te coucher.</strong></p>
+        <p id="bandeau-coucher-detail" class="aide"></p>
+      </div>
+      <div class="rangee-actions">
+        <button type="button" id="btn-coucher-chevet" class="bouton bouton-principal bouton-petit">Passer en mode chevet</button>
+        <button type="button" id="btn-coucher-fermer" class="bouton bouton-petit">Fermer</button>
+      </div>
+    </div>
+
+    <!-- Note d'accueil transparente sur les limites PWA -->
+    <div id="bandeau-pwa-accueil" class="bandeau bandeau-or" hidden>
+      <div>
+        <p class="etiquette">Fonctionnement en PWA</p>
+        <p>Pour qu’un réveil web sonne à coup sûr, garde Omni-Réveil ouvert (ou le navigateur actif en mode chevet), autorise les notifications et désactive l’optimisation batterie sur mobile.</p>
+      </div>
+      <div class="rangee-actions">
+        <button type="button" id="btn-pwa-voir-details" class="bouton bouton-petit">Voir les conseils</button>
+        <button type="button" id="btn-pwa-compris" class="bouton bouton-petit">J’ai compris</button>
+      </div>
+    </div>
+
+    <!-- Carte horloge temps réel et prochaine échéance -->
+    <section class="carte carte-or carte-horloge" aria-label="Horloge et prochaine sonnerie">
+      <div class="horloge-ligne">
+        <div>
+          <p class="etiquette">Heure locale</p>
+          <p id="horloge-heure" class="horloge-heure">--:--</p>
+          <p id="horloge-date" class="horloge-date">--</p>
+        </div>
+        <button type="button" id="btn-chevet-rapide" class="bouton bouton-principal">Ouvrir le chevet</button>
+      </div>
+
+      <div class="prochaine-grille">
+        <div class="prochaine-case">
+          <span class="etiquette">Prochaine sonnerie</span>
+          <span id="resume-prochaine-sonnerie" class="prochaine-valeur">Aucune alarme active</span>
+          <span id="resume-prochaine-sonnerie-detail" class="prochaine-detail">Active une alarme ou un profil de sommeil.</span>
+        </div>
+        <div class="prochaine-case">
+          <span class="etiquette">Prochain coucher</span>
+          <span id="resume-prochain-coucher" class="prochaine-valeur">Aucun rappel prévu</span>
+          <span id="resume-prochain-coucher-detail" class="prochaine-detail">Configure un profil dans l’onglet Sommeil.</span>
+        </div>
+      </div>
+
+      <div class="statuts-ligne">
+        <button type="button" id="statut-audio" class="pilule-statut" data-etat="alerte">Son : toucher pour activer</button>
+        <button type="button" id="statut-notifications" class="pilule-statut" data-etat="alerte">Notifications : à vérifier</button>
+      </div>
+    </section>
+
+    <!-- Navigation par onglets -->
+    <div class="onglets" role="tablist" aria-label="Sections d’Omni-Réveil">
+      <button type="button" id="tab-alarmes" class="onglet" role="tab" aria-controls="panel-alarmes" aria-selected="true">Alarmes</button>
+      <button type="button" id="tab-sommeil" class="onglet" role="tab" aria-controls="panel-sommeil" aria-selected="false">Sommeil</button>
+      <button type="button" id="tab-reglages" class="onglet" role="tab" aria-controls="panel-reglages" aria-selected="false">Réglages</button>
+    </div>
+
+    <!-- =====================================================
+         ONGLET 1 : ALARMES CLASSIQUES
+         ===================================================== -->
+    <section id="panel-alarmes" class="panneau" role="tabpanel" aria-labelledby="tab-alarmes">
+      <button type="button" id="btn-nouvelle-alarme" class="bouton bouton-principal bouton-large">+ Nouvelle alarme</button>
+      <ul id="liste-alarmes" class="liste-cartes"></ul>
+      <p id="alarmes-vide" class="vide" hidden>Aucune alarme enregistrée pour l’instant. Ajoute ta première alarme avec le bouton ci-dessus.</p>
+    </section>
+
+    <!-- =====================================================
+         ONGLET 2 : PLAGES DE SOMMEIL MULTI-PROFILS
+         ===================================================== -->
+    <section id="panel-sommeil" class="panneau" role="tabpanel" aria-labelledby="tab-sommeil" hidden>
+      <div class="carte carte-bleu">
+        <p class="etiquette">Planning hebdomadaire automatique</p>
+        <p class="aide">Chaque profil s’active automatiquement les jours choisis (jours de réveil). En cas de chevauchement sur un même jour, le profil marqué <strong>Prioritaire</strong> passe devant, sinon le profil <strong>activé le plus récemment</strong>.</p>
+        <div id="sommeil-semaine" class="frise-semaine" aria-label="Récapitulatif des jours de la semaine"></div>
+        <p id="sommeil-chevauchement-note" class="aide" hidden></p>
+      </div>
+
+      <button type="button" id="btn-nouveau-profil" class="bouton bouton-principal bouton-large">+ Nouveau profil de sommeil</button>
+      <ul id="liste-profils" class="liste-cartes"></ul>
+      <p id="profils-vide" class="vide" hidden>Aucun profil de sommeil enregistré. Crée par exemple un profil « Semaine / Travail » et un profil « Week-end / Repos ».</p>
+    </section>
+
+    <!-- =====================================================
+         ONGLET 3 : RÉGLAGES, PORTABILITÉ & LIMITES PWA
+         ===================================================== -->
+    <section id="panel-reglages" class="panneau" role="tabpanel" aria-labelledby="tab-reglages" hidden>
+      <div class="carte">
+        <p class="etiquette">Audio hors ligne &amp; sonnerie par défaut</p>
+
+        <label class="champ">
+          <span>Volume général : <strong id="reg-volume-val" class="mono">75 %</strong></span>
+          <input id="reg-volume" class="champ-curseur" type="range" min="5" max="100" step="5">
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Sonnerie par défaut</span>
+          <select id="reg-sonnerie" class="champ-select">
+            <option value="aube">Aube lavande</option>
+            <option value="carillon">Carillon doux</option>
+            <option value="impulsion">Impulsion nette</option>
+            <option value="cristal">Éveil astral</option>
+          </select>
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Durée du Snooze par défaut</span>
+          <select id="reg-snooze" class="champ-select">
+            <option value="3">3 minutes</option>
+            <option value="5">5 minutes</option>
+            <option value="10">10 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="20">20 minutes</option>
+            <option value="30">30 minutes</option>
+          </select>
+        </label>
+
+        <div class="switch-ligne">
+          <span>Montée progressive du volume (fade-in 30 s)</span>
+          <button type="button" id="reg-fadein" class="switch" role="switch" aria-checked="true" aria-label="Montée progressive du volume"></button>
+        </div>
+
+        <div class="switch-ligne">
+          <span>Vibration (si supportée par l’appareil)</span>
+          <button type="button" id="reg-vibrer" class="switch" role="switch" aria-checked="true" aria-label="Activer les vibrations"></button>
+        </div>
+        <p id="reg-vibration-info" class="aide" hidden>Ce navigateur ne prend pas en charge la vibration.</p>
+
+        <div class="rangee-actions">
+          <button type="button" id="btn-test-sonnerie" class="bouton bouton-petit">Écouter la sonnerie</button>
+          <button type="button" id="btn-test-coucher" class="bouton bouton-petit">Écouter le rappel coucher</button>
+          <button type="button" id="btn-test-vibration" class="bouton bouton-petit">Tester vibration</button>
+          <button type="button" id="btn-test-sonnerie-ecran" class="bouton bouton-petit">Simuler un réveil</button>
+        </div>
+      </div>
+
+      <div class="carte carte-bleu">
+        <p class="etiquette">Notifications locales</p>
+        <p id="reg-notif-etat" class="aide">Statut inconnu</p>
+        <div class="rangee-actions">
+          <button type="button" id="btn-notif-autoriser" class="bouton bouton-principal bouton-petit">Autoriser les notifications</button>
+          <button type="button" id="btn-notif-tester" class="bouton bouton-petit">Envoyer un test</button>
+        </div>
+      </div>
+
+      <div class="carte">
+        <p class="etiquette">Mode chevet / nuit</p>
+
+        <label class="champ">
+          <span class="etiquette">Couleur d’affichage</span>
+          <select id="reg-chevet-palette" class="champ-select">
+            <option value="lavande">Lavande tamisée (Omni-système)</option>
+            <option value="ambre">Ambre nuit (très douce)</option>
+          </select>
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Luminosité nocturne</span>
+          <select id="reg-chevet-luminosite" class="champ-select">
+            <option value="normale">Normale</option>
+            <option value="tamisee">Tamisée</option>
+            <option value="faible">Très faible</option>
+          </select>
+        </label>
+
+        <div class="switch-ligne">
+          <span>Maintenir l’écran allumé en mode chevet (Wake Lock)</span>
+          <button type="button" id="reg-chevet-wakelock" class="switch" role="switch" aria-checked="true" aria-label="Maintenir l’écran allumé en mode chevet"></button>
+        </div>
+        <p id="reg-wakelock-info" class="aide" hidden>Ce navigateur ne prend pas en charge l’API Wake Lock.</p>
+
+        <div class="switch-ligne">
+          <span>Afficher les secondes en mode chevet</span>
+          <button type="button" id="reg-chevet-secondes" class="switch" role="switch" aria-checked="false" aria-label="Afficher les secondes en mode chevet"></button>
+        </div>
+      </div>
+
+      <div class="carte">
+        <p class="etiquette">Sauvegarde &amp; transfert (JSON)</p>
+        <p class="aide">Exporte tes alarmes, tes profils de sommeil et tes réglages dans un fichier JSON versionné et horodaté, ou importe une sauvegarde depuis un autre appareil.</p>
+
+        <label class="champ">
+          <span class="etiquette">Mode d’importation</span>
+          <select id="import-json-mode" class="champ-select">
+            <option value="fusion">Fusionner avec mes données actuelles</option>
+            <option value="remplacement">Remplacer toutes mes données</option>
+          </select>
+        </label>
+
+        <div class="grille-2">
+          <button type="button" id="btn-export-json" class="bouton">Exporter (JSON)</button>
+          <button type="button" id="btn-import-json" class="bouton">Importer (JSON)</button>
+        </div>
+        <input type="file" id="input-import-json" accept=".json,application/json" hidden>
+        <p id="sauvegarde-msg" class="succes-msg" role="status" hidden></p>
+        <p id="sauvegarde-err" class="erreur" role="alert" hidden></p>
+      </div>
+
+      <div id="limites-pwa" class="carte carte-or">
+        <p class="etiquette">Transparence — Limites d’un réveil en PWA</p>
+        <p>Un navigateur web ne possède pas les privilèges d’une application système native pour réveiller un téléphone en veille profonde. Pour maximiser la fiabilité d’Omni-Réveil :</p>
+        <ul class="aide">
+          <li><strong>Garde l’application ouverte :</strong> laisse l’onglet ou la PWA active (idéalement en <strong>Mode chevet</strong> avec le téléphone branché la nuit).</li>
+          <li><strong>Autorise les notifications locales :</strong> elles aident à afficher le rappel doux de coucher et l’alerte de lever si l’écran change de focus.</li>
+          <li><strong>Désactive l’optimisation batterie :</strong> sur Android/iOS, exclus ton navigateur (ou l’application installée) de la mise en veille agressive, sinon l’OS peut suspendre les minuteurs en arrière-plan.</li>
+          <li><strong>Déverrouillage audio :</strong> si tu viens de rouvrir la page, touche l’écran une fois pour autoriser le son web (règle de sécurité des navigateurs).</li>
+          <li><strong>Enjeu critique :</strong> pour un vol, un examen ou un rendez-vous impératif, garde toujours le réveil natif de ton téléphone en secours.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- =====================================================
+       MODALE : CRÉER / MODIFIER UNE ALARME CLASSIQUE
+       ===================================================== -->
+  <div id="modale-alarme" class="modale" role="dialog" aria-modal="true" aria-labelledby="modale-alarme-titre" hidden>
+    <div class="modale-panneau">
+      <div class="modale-tete">
+        <h2 id="modale-alarme-titre">Nouvelle alarme</h2>
+        <button type="button" id="btn-alarme-fermer" class="bouton bouton-petit" aria-label="Fermer">Fermer</button>
+      </div>
+      <form id="form-alarme" class="pile-formulaire" novalidate>
+        <label class="champ">
+          <span class="etiquette">Heure de sonnerie</span>
+          <input id="alarme-heure-input" class="champ-input champ-time" type="time" required>
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Libellé court</span>
+          <input id="alarme-libelle-input" class="champ-input" type="text" maxlength="48" autocomplete="off" placeholder="Ex. Réveil matinal, Train…">
+        </label>
+
+        <div class="champ">
+          <span class="etiquette">Jours de répétition (vide = une seule fois)</span>
+          <div id="alarme-jours" class="jours-grille" role="group" aria-label="Jours de répétition"></div>
+          <div id="alarme-jours-raccourcis" class="rangee-actions">
+            <button type="button" class="bouton bouton-petit" data-jours-preset="aucun">Une fois</button>
+            <button type="button" class="bouton bouton-petit" data-jours-preset="semaine">Lun–Ven</button>
+            <button type="button" class="bouton bouton-petit" data-jours-preset="weekend">Week-end</button>
+            <button type="button" class="bouton bouton-petit" data-jours-preset="tous">Tous</button>
+          </div>
+        </div>
+
+        <div class="champ">
+          <span class="etiquette">Sonnerie</span>
+          <div class="rangee-actions">
+            <select id="alarme-sonnerie-select" class="champ-select">
+              <option value="aube">Aube lavande</option>
+              <option value="carillon">Carillon doux</option>
+              <option value="impulsion">Impulsion nette</option>
+              <option value="cristal">Éveil astral</option>
+            </select>
+            <button type="button" id="btn-alarme-tester-son" class="bouton bouton-petit">Écouter</button>
+          </div>
+        </div>
+
+        <label class="champ">
+          <span class="etiquette">Durée du Snooze</span>
+          <select id="alarme-snooze-select" class="champ-select">
+            <option value="3">3 minutes</option>
+            <option value="5">5 minutes</option>
+            <option value="10">10 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="20">20 minutes</option>
+            <option value="30">30 minutes</option>
+          </select>
+        </label>
+
+        <div class="switch-ligne">
+          <span>Montée progressive (fade-in)</span>
+          <button type="button" id="alarme-fadein-input" class="switch" role="switch" aria-checked="true" aria-label="Montée progressive du volume"></button>
+        </div>
+
+        <div class="switch-ligne">
+          <span>Vibration</span>
+          <button type="button" id="alarme-vibrer-input" class="switch" role="switch" aria-checked="true" aria-label="Vibration pour cette alarme"></button>
+        </div>
+
+        <p id="alarme-erreur" class="erreur" role="alert" hidden></p>
+
+        <div class="grille-2">
+          <button type="button" id="btn-alarme-annuler" class="bouton">Annuler</button>
+          <button type="submit" class="bouton bouton-principal">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =====================================================
+       MODALE : CRÉER / MODIFIER UN PROFIL DE SOMMEIL
+       ===================================================== -->
+  <div id="modale-sommeil" class="modale" role="dialog" aria-modal="true" aria-labelledby="modale-sommeil-titre" hidden>
+    <div class="modale-panneau">
+      <div class="modale-tete">
+        <h2 id="modale-sommeil-titre">Nouveau profil de sommeil</h2>
+        <button type="button" id="btn-sommeil-fermer" class="bouton bouton-petit" aria-label="Fermer">Fermer</button>
+      </div>
+      <form id="form-sommeil" class="pile-formulaire" novalidate>
+        <label class="champ">
+          <span class="etiquette">Nom du profil</span>
+          <input id="sommeil-nom-input" class="champ-input" type="text" maxlength="48" autocomplete="off" placeholder="Ex. Semaine / Travail, Week-end…">
+        </label>
+
+        <label class="champ">
+          <span class="etiquette">Heure de coucher</span>
+          <input id="sommeil-coucher-input" class="champ-input champ-time" type="time" required>
+        </label>
+
+        <div class="duree-boite">
+          <span class="etiquette">Durée de sommeil cible</span>
+          <div id="sommeil-duree-presets" class="rangee-actions">
+            <button type="button" class="bouton bouton-petit" data-duree="420">7 h</button>
+            <button type="button" class="bouton bouton-petit" data-duree="450">7 h 30</button>
+            <button type="button" class="bouton bouton-petit" data-duree="480">8 h</button>
+            <button type="button" class="bouton bouton-petit" data-duree="510">8 h 30</button>
+            <button type="button" class="bouton bouton-petit" data-duree="540">9 h</button>
+          </div>
+          <div class="duree-ajuste">
+            <button type="button" id="btn-duree-moins" class="bouton bouton-petit">− 5 min</button>
+            <strong id="sommeil-duree-texte" class="duree-affichage">7 h 30</strong>
+            <button type="button" id="btn-duree-plus" class="bouton bouton-petit">+ 5 min</button>
+          </div>
+        </div>
+
+        <div class="duree-boite">
+          <label class="champ">
+            <span class="etiquette">Heure de lever (calculée automatiquement, modifiable)</span>
+            <input id="sommeil-lever-input" class="champ-input champ-time" type="time" required>
+          </label>
+          <p id="sommeil-lever-statut" class="aide"></p>
+          <div id="sommeil-lever-actions" class="lever-calc-ligne" hidden>
+            <button type="button" id="btn-sommeil-maj-duree" class="bouton bouton-petit">Mettre la durée à jour</button>
+            <button type="button" id="btn-sommeil-resync" class="bouton bouton-petit">Re-synchroniser</button>
+          </div>
+        </div>
+
+        <div class="champ">
+          <span class="etiquette">Jours d’activation automatique (jours de réveil)</span>
+          <div id="sommeil-jours" class="jours-grille" role="group" aria-label="Jours d’activation du profil"></div>
+          <div id="sommeil-jours-raccourcis" class="rangee-actions">
+            <button type="button" class="bouton bouton-petit" data-sommeil-jours="semaine">Lun–Ven</button>
+            <button type="button" class="bouton bouton-petit" data-sommeil-jours="weekend">Week-end</button>
+            <button type="button" class="bouton bouton-petit" data-sommeil-jours="tous">Tous</button>
+          </div>
+          <p class="aide">Si le coucher a lieu avant minuit (ex. 23:00), le rappel doux sonne la veille au soir.</p>
+        </div>
+
+        <div class="switch-ligne">
+          <span>Rappel doux à l’heure du coucher</span>
+          <button type="button" id="sommeil-rappel-coucher" class="switch" role="switch" aria-checked="true" aria-label="Rappel doux au coucher"></button>
+        </div>
+
+        <div class="switch-ligne">
+          <span>Alarme de réveil à l’heure du lever</span>
+          <button type="button" id="sommeil-alarme-lever" class="switch" role="switch" aria-checked="true" aria-label="Alarme de réveil au lever"></button>
+        </div>
+
+        <div class="switch-ligne">
+          <span>Profil prioritaire en cas de chevauchement</span>
+          <button type="button" id="sommeil-prioritaire" class="switch" role="switch" aria-checked="false" aria-label="Marquer ce profil comme prioritaire"></button>
+        </div>
+
+        <div class="champ">
+          <span class="etiquette">Sonnerie du lever</span>
+          <div class="rangee-actions">
+            <select id="sommeil-sonnerie-select" class="champ-select">
+              <option value="aube">Aube lavande</option>
+              <option value="carillon">Carillon doux</option>
+              <option value="impulsion">Impulsion nette</option>
+              <option value="cristal">Éveil astral</option>
+            </select>
+            <button type="button" id="btn-sommeil-tester-son" class="bouton bouton-petit">Écouter</button>
+          </div>
+        </div>
+
+        <label class="champ">
+          <span class="etiquette">Durée du Snooze</span>
+          <select id="sommeil-snooze-select" class="champ-select">
+            <option value="3">3 minutes</option>
+            <option value="5">5 minutes</option>
+            <option value="10">10 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="20">20 minutes</option>
+            <option value="30">30 minutes</option>
+          </select>
+        </label>
+
+        <div class="switch-ligne">
+          <span>Montée progressive (fade-in)</span>
+          <button type="button" id="sommeil-fadein-input" class="switch" role="switch" aria-checked="true" aria-label="Montée progressive du volume"></button>
+        </div>
+
+        <div class="switch-ligne">
+          <span>Vibration</span>
+          <button type="button" id="sommeil-vibrer-input" class="switch" role="switch" aria-checked="true" aria-label="Vibration pour ce profil"></button>
+        </div>
+
+        <p id="sommeil-erreur" class="erreur" role="alert" hidden></p>
+
+        <div class="grille-2">
+          <button type="button" id="btn-sommeil-annuler" class="bouton">Annuler</button>
+          <button type="submit" class="bouton bouton-principal">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =====================================================
+       MODALE : À PROPOS, LICENCE & MISES À JOUR
+       ===================================================== -->
+  <div id="modale-apropos" class="modale" role="dialog" aria-modal="true" aria-labelledby="modale-apropos-titre" hidden>
+    <div class="modale-panneau">
+      <div class="modale-tete">
+        <h2 id="modale-apropos-titre">À propos d’Omni-Réveil</h2>
+        <button type="button" id="btn-apropos-fermer" class="bouton bouton-petit">Fermer</button>
+      </div>
+
+      <div class="bloc-apropos">
+        <div class="marque-bloc">
+          <img src="./icons/icon-192.png" alt="" width="48" height="48" class="logo">
+          <div>
+            <p class="marque">Omni<span>-Réveil</span></p>
+            <p id="apropos-version" class="mono aide">Version 1.0.0</p>
+          </div>
+        </div>
+        <p>Réveil et assistant de rythme de sommeil 100 % hors ligne, sans compte et sans serveur, conçu en complément d’<em>Omni-Time</em> et d’<em>Omni-Agenda</em>. Toutes tes alarmes et tes profils restent uniquement sur ton appareil.</p>
+        <div class="rangee-actions">
+          <button type="button" id="btn-verifier-maj" class="bouton bouton-petit">Vérifier les mises à jour</button>
+          <span id="apropos-maj-statut" class="aide" role="status"></span>
+        </div>
+      </div>
+
+      <div class="bloc-apropos">
+        <p class="etiquette">Conception &amp; auteur</p>
+        <p>Application imaginée et dirigée par <strong>Ferrus Dantioch</strong>, développée avec l’aide de l’<strong>intelligence artificielle</strong>. L’application elle-même n’utilise aucune intelligence artificielle et fonctionne intégralement en local.</p>
+        <p><a href="https://ferrusdantioch.github.io/omni-systeme/" target="_blank" rel="noopener noreferrer">Découvrir le portfolio de l’Omni-système ↗</a></p>
+      </div>
+
+      <div class="bloc-apropos">
+        <p class="etiquette">Contact &amp; retours</p>
+        <p>Une suggestion ou un problème à signaler ? Écris à <strong class="mono">omni-systeme.choking513@passmail.net</strong>.</p>
+        <a class="bouton bouton-petit" href="mailto:omni-systeme.choking513@passmail.net?subject=Retour%20sur%20Omni-R%C3%A9veil">Envoyer un e-mail</a>
+      </div>
+
+      <div class="bloc-apropos">
+        <p class="etiquette">Licence</p>
+        <p>Distribuée sous licence <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/deed.fr" target="_blank" rel="noopener noreferrer">Creative Commons BY-NC-ND 4.0</a> (<em>Attribution-NonCommercial-NoDerivatives 4.0 International</em>).</p>
+        <p><strong>En français :</strong> tu peux utiliser et partager Omni-Réveil gratuitement à l’identique en citant l’auteur (<strong>Ferrus Dantioch</strong>) et la licence ; tout usage commercial et toute diffusion d’œuvre dérivée ou modifiée sans autorisation sont interdits. Logiciel fourni « en l’état », sans garantie.</p>
+        <p class="mono">© 2026 Ferrus Dantioch</p>
+        <p class="aide">Polices embarquées (Oxanium, Literata, JetBrains Mono) sous licence SIL Open Font License 1.1 (fichier <code>POLICES-OFL.txt</code>).</p>
+      </div>
+
+      <p class="aide"><strong>Installation sur Android :</strong> si Chrome indique qu’une application du domaine est déjà installée sur <code>ferrusdantioch.github.io</code>, tu peux utiliser un raccourci d’écran d’accueil ou un autre navigateur compatible PWA.</p>
+    </div>
+  </div>
+
+  <!-- =====================================================
+       SUPERPOSITION : ALARME EN TRAIN DE SONNER
+       ===================================================== -->
+  <div id="ecran-sonnerie" class="ecran-sonnerie" role="alertdialog" aria-modal="true" aria-labelledby="sonnerie-heure" hidden>
+    <div class="sonnerie-carte">
+      <p id="sonnerie-source" class="etiquette">Alarme en cours</p>
+      <p id="sonnerie-heure" class="sonnerie-heure">07:00</p>
+      <p id="sonnerie-libelle" class="sonnerie-libelle">Réveil matinal</p>
+
+      <div id="sonnerie-avis-audio" hidden>
+        <p class="aide">Le navigateur a mis le son en attente. Touche le bouton ci-dessous pour le lancer.</p>
+        <button type="button" id="btn-sonnerie-debloquer" class="bouton bouton-principal bouton-large">Activer le son</button>
+      </div>
+
+      <button type="button" id="btn-sonnerie-arreter" class="bouton bouton-principal bouton-geante">Arrêter</button>
+      <button type="button" id="btn-sonnerie-snooze" class="bouton bouton-large">Snooze (+5 min)</button>
+    </div>
+  </div>
+
+  <!-- =====================================================
+       SUPERPOSITION : MODE CHEVET / NUIT
+       ===================================================== -->
+  <div id="ecran-chevet" class="ecran-chevet" role="dialog" aria-modal="true" aria-labelledby="chevet-heure" data-palette="lavande" data-luminosite="tamisee" hidden>
+    <div class="chevet-contenu">
+      <p id="chevet-heure" class="chevet-heure">--:--</p>
+      <p id="chevet-date" class="chevet-date">--</p>
+      <p id="chevet-prochaine" class="chevet-info">Aucune alarme active</p>
+      <div class="chevet-statuts">
+        <span id="chevet-wakelock-statut">Écran : normal</span>
+        <span id="chevet-audio-statut">Son : prêt</span>
+      </div>
+    </div>
+    <div class="chevet-barre">
+      <button type="button" id="btn-chevet-palette" class="bouton">Couleur : Lavande</button>
+      <button type="button" id="btn-chevet-luminosite" class="bouton">Luminosité : Tamisée</button>
+      <button type="button" id="btn-chevet-wakelock" class="bouton">Écran allumé : Oui</button>
+      <button type="button" id="btn-chevet-plein-ecran" class="bouton">Plein écran</button>
+      <button type="button" id="btn-chevet-quitter" class="bouton">Quitter le chevet</button>
+    </div>
+  </div>
+</body>
+</html>
